@@ -1,4 +1,4 @@
-# Stream Smash 0.8.1
+# Stream Smash 0.9.0
 
 OBSを経由せず、ゲーム映像の録画と配信を行うオープンソースのWindowsアプリです。再構築版のエンジンはRust、Windowsの操作画面はWinForms、映像・音声の処理はFFmpegを使用します。
 
@@ -72,12 +72,23 @@ DirectShow・libx264対応の [FFmpeg](https://ffmpeg.org/download.html#build-wi
 
 **音の盛り上がりを自動保存** をオンにすると、入力音声が普段より急に大きくなった場面を検出し、自動でクリップを残します。連続保存を抑えるため、自動検出には12秒の間隔を設けています。ゲーム画面の撃墜やGAME SETを認識する機能は未実装です。
 
+## 複数試合を縦型ショートにまとめる
+
+録画中に **試合マーカー** を開き、**撃墜**、**試合終了**、**注目シーン** を記録できます。PCでは F10、F11、F9 で操作でき、スマホリモコンにも同じボタンがあります。試合終了を押すと、次のマーカーから試合番号が進みます。記録は録画と同じフォルダに `*.markers.csv` として保存されます。
+
+録画を止め、**ショート動画を作る** から録画ファイルを複数選べます。各試合につき撃墜、試合終了、注目の順に優先して1場面を選び、前4秒・後2秒を目安に切り出します。マーカーのない録画は、音量検出やF8で保存したクリップの末尾から選びます。
+
+**録画停止後にショートを自動作成** をオンにして録画した場合は、停止後に今の録画から同じフォルダへ `*.short.mp4` を作ります。1回の録画に何試合か続けて入れるとまとめやすくなります。
+
+出力は最大54秒、720×1280・30fpsのMP4です。ゲーム画面の左右やHUDが残るよう、元映像全体を縦画面の中央に配置します。書き出しには `ffmpeg` と `ffprobe` が必要です。FFprobeの場所は `STREAM_SMASH_FFPROBE` で指定できます。GAME SETや撃墜の画像認識、SNSへの自動投稿は行いません。
+
 ## コマンドライン
 
 ```powershell
 cargo run --locked -- record --test-pattern --size 1280x720 --fps 30 --seconds 5
 cargo run --locked -- record --test-pattern --encoder auto --quality detail --bitrate 17000 --seconds 5
 cargo run --locked -- devices --names
+cargo run --locked -- short short.mp4 match-a.mkv match-b.mkv
 ```
 
 録画を途中で終了する場合は、`q` を入力して Enter を押します。録画開始時に `--highlights 30` を付けると `h` と Enter で見せ場を保存でき、`--audio-peaks` を追加すると音量変化でも保存できます。CLIから同時配信する場合は環境変数 `STREAM_SMASH_RTMP_URL` を設定し、`record` に `--stream` を付けます。配信URLは設定ファイルに保存されません。

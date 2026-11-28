@@ -6,13 +6,17 @@ use std::{
     net::{Ipv4Addr, UdpSocket},
     path::{Path, PathBuf},
     process::{self, Command, Stdio},
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     thread,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use crate::{
     highlight::{AudioPeaks, Highlights, Request},
+    markers::{Marker, MarkerSheet},
     stream,
     video::{Encoder, Quality},
 };
@@ -335,6 +339,9 @@ impl Session {
         let (save, requests) = std::sync::mpsc::sync_channel(4);
         let manual = save.clone();
         let can_save = highlights.is_some();
+        let media_clock = Arc::new(AtomicU64::new(u64::MAX));
+        let marker_clock = Arc::clone(&media_clock);
+        let mut marker_sheet = MarkerSheet::new(path.clone());
         thread::spawn(move || {
             for line in io::stdin()
                 .lock()
@@ -352,7 +359,18 @@ impl Session {
                         }
                     }
                     "h" => eprintln!("Start recording with --highlights to save a highlight."),
-                    _ => {}
+                    command => {
+                        if let Some(marker) = Marker::from_command(command) {
+                            let time = marker_clock.load(Ordering::Relaxed);
+                            if time == u64::MAX {
+                                eprintln!(
+                                    "Marker unavailable: recording has no media timestamp yet."
+                                );
+                            } else if let Err(error) = marker_sheet.add(marker, time) {
+                                eprintln!("Marker unavailable: {error}");
+                            }
+                        }
+                    }
                 }
             }
         });
@@ -387,7 +405,7 @@ impl Session {
                     eprintln!("{line}");
                 }
             });
-            scope.spawn(|| read_progress(stdout, &retries));
+            scope.spawn(|| read_progress(stdout, &retries, &media_clock));
             if let Some((address, url)) = relay.as_ref() {
                 scope.spawn(|| stream::relay(*address, url, self.bitrate, &done, &retries));
             }
@@ -718,7 +736,7 @@ pub fn ffmpeg() -> Command {
     command
 }
 
-fn read_progress(stdout: impl io::Read, retries: &AtomicU64) {
+fn read_progress(stdout: impl io::Read, retries: &AtomicU64, media_clock: &AtomicU64) {
     let (mut frame, mut dropped, mut duplicated, mut elapsed) =
         ("0".into(), "0".into(), "0".into(), "00:00:00".into());
     let (mut fps, mut speed) = ("0.0".into(), "N/A".into());
@@ -733,6 +751,11 @@ fn read_progress(stdout: impl io::Read, retries: &AtomicU64) {
                 "drop_frames" => dropped = value.to_owned(),
                 "dup_frames" => duplicated = value.to_owned(),
                 "out_time" => elapsed = value.to_owned(),
+                "out_time_us" => {
+                    if let Ok(micros) = value.parse::<i64>() {
+                        media_clock.store(micros.max(0) as u64, Ordering::Relaxed);
+                    }
+                }
                 "fps" => fps = value.to_owned(),
                 "speed" => speed = value.to_owned(),
                 "progress" => {

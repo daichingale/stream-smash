@@ -1,5 +1,7 @@
 mod highlight;
+mod markers;
 mod session;
+mod shorts;
 mod stream;
 mod video;
 
@@ -28,6 +30,13 @@ fn run() -> Result<(), Box<dyn Error>> {
                 _ => return Err("Use devices or devices --names".into()),
             };
             session::list_devices(names_only)?;
+        }
+        Some("short") => {
+            let output = args
+                .next()
+                .ok_or("Use short OUTPUT.mp4 RECORDING.mkv ...")?;
+            let sources = args.map(PathBuf::from).collect::<Vec<_>>();
+            shorts::export(&sources, &PathBuf::from(output))?;
         }
         Some(action @ ("record" | "preview")) => {
             let mut session = Session {
@@ -185,7 +194,9 @@ fn print_help() {
          record --video-device NAME     Record a Windows capture device\n\
          record --input FILE            Record a media file at playback speed\n\n\
          preview --test-pattern --preview-image PATH   Preview without recording\n\
+         short OUTPUT.mp4 RECORDING.mkv ...   Compile markers and audio highlights\n\
          Add --preview-image PATH to record for a live JPEG preview.\n\n\
+         While recording, enter mark moment / mark knockout / mark match-end to write a CSV marker.\n\n\
          --preview-port PORT sends fixed-size BGRA frames to a loopback reader.\n\n\
          --camera-url URL adds a local MJPEG or RTSP inset. --camera-file FILE uses a local video.\n\
          --audio-volume 0-100 adjusts recording audio. --audio-meter prints level updates.\n\n\

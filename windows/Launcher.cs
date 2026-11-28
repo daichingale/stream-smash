@@ -35,6 +35,10 @@ sealed class StreamSmashWindow : Form
     readonly Button start = new Button { Text = "録画開始", AutoSize = true, BackColor = Color.FromArgb(220, 232, 255) };
     readonly Button stop = new Button { Text = "停止", AutoSize = true };
     readonly Button save = new Button { Text = "見せ場を保存（F8）", AutoSize = true };
+    readonly Button markers = new Button { Text = "試合マーカー", AutoSize = true };
+    readonly Button makeShort = new Button { Text = "ショート動画を作る", AutoSize = true };
+    readonly CheckBox autoShort = new CheckBox { Text = "録画停止後にショートを自動作成", AutoSize = true };
+    readonly ContextMenuStrip markerMenu = new ContextMenuStrip();
     readonly Button openClip = new Button { Text = "最新クリップを開く", AutoSize = true, Enabled = false };
     readonly Button previewButton = new Button { Text = "プレビュー開始", AutoSize = true };
     readonly CheckBox livePreview = new CheckBox { Text = "録画・配信中も表示", Checked = true, AutoSize = true };
@@ -65,6 +69,8 @@ sealed class StreamSmashWindow : Form
     int closedPipes;
     bool recording, previewing, recordAfterPreview, stopping, closing, highlightPending, hasScanned;
     string latestClip;
+    string currentRecording;
+    bool exporting;
     readonly ConcurrentQueue<string> mobileActions = new ConcurrentQueue<string>();
     readonly JavaScriptSerializer json = new JavaScriptSerializer();
     volatile string mobileSnapshot = "{}";
@@ -157,8 +163,8 @@ sealed class StreamSmashWindow : Form
         AddField(layout, 9, "録画先", folder);
         AddField(layout, 10, "配信 URL（任意）", rtmp);
         AddField(layout, 11, "見せ場の長さ", buffer);
-        AddWide(layout, 12, Actions(devices, browse, chooseFolder, audioPeaks, livePreview));
-        AddWide(layout, 13, Actions(previewButton, start, stop, save, openClip));
+        AddWide(layout, 12, Actions(devices, browse, chooseFolder, audioPeaks, livePreview, autoShort));
+        AddWide(layout, 13, Actions(previewButton, start, stop, save, openClip, markers, makeShort));
         AddWide(layout, 14, status);
         AddWide(layout, 15, encoderStatus);
         AddWide(layout, 16, clipStatus);
@@ -196,6 +202,11 @@ sealed class StreamSmashWindow : Form
         phone.Click += (sender, args) => OpenPhone();
         stop.Click += (sender, args) => StopRecording();
         save.Click += (sender, args) => SaveHighlight();
+        markerMenu.Items.Add("注目シーン（F9）", null, (sender, args) => SaveMarker("moment"));
+        markerMenu.Items.Add("撃墜（F10）", null, (sender, args) => SaveMarker("knockout"));
+        markerMenu.Items.Add("試合終了（F11）", null, (sender, args) => SaveMarker("match-end"));
+        markers.Click += (sender, args) => markerMenu.Show(markers, new Point(0, markers.Height));
+        makeShort.Click += (sender, args) => ExportShort();
         openClip.Click += (sender, args) => {
             if (!File.Exists(latestClip)) { clipStatus.Text = "クリップが見つかりません。"; return; }
             try { Process.Start(new ProcessStartInfo(latestClip) { UseShellExecute = true }); }
@@ -207,13 +218,18 @@ sealed class StreamSmashWindow : Form
             SaveHighlight();
         };
         FormClosing += (sender, args) => {
+            if (exporting) {
+                args.Cancel = true;
+                status.Text = "ショート動画を書き出しています…";
+                return;
+            }
             if (engine == null || !(recording || previewing) || engine.HasExited) return;
             args.Cancel = true;
             closing = true;
             recordAfterPreview = false;
             StopRecording();
         };
-        FormClosed += (sender, args) => { RememberSettings(); StopMobile(); timer.Dispose(); resourceTimer.Dispose(); };
+        FormClosed += (sender, args) => { RememberSettings(); StopMobile(); timer.Dispose(); resourceTimer.Dispose(); markerMenu.Dispose(); };
         timer.Tick += (sender, args) => { ReadActivity(); ReadMobileActions(); };
         StudioColors.Apply(this);
         title.ForeColor = StudioColors.Accent;
@@ -224,6 +240,29 @@ sealed class StreamSmashWindow : Form
         resourceTimer.Tick += (sender, args) => { UpdateUsage(); PublishMobile(); };
         UpdateUsage();
         resourceTimer.Start();
+    }
+
+    protected override bool ProcessCmdKey(ref Message message, Keys key)
+    {
+        if (markers.Enabled) {
+            string marker = key == Keys.F9 ? "moment" : key == Keys.F10 ? "knockout" : key == Keys.F11 ? "match-end" : null;
+            if (marker != null) { SaveMarker(marker); return true; }
+        }
+        return base.ProcessCmdKey(ref message, key);
+    }
+
+    void ExportShort()
+    {
+        using (var sources = new OpenFileDialog { Filter = "Stream Smash 録画 (*.mkv)|*.mkv", Multiselect = true }) {
+            if (Directory.Exists(folder.Text)) sources.InitialDirectory = folder.Text;
+            if (sources.ShowDialog(this) != DialogResult.OK) return;
+            using (var destination = new SaveFileDialog { Filter = "縦型ショート (*.mp4)|*.mp4", DefaultExt = "mp4", OverwritePrompt = false, FileName = "StreamSmash-Short-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".mp4" }) {
+                destination.InitialDirectory = Path.GetDirectoryName(sources.FileNames[0]);
+                if (destination.ShowDialog(this) != DialogResult.OK) return;
+                if (File.Exists(destination.FileName)) { status.Text = "書き出し先に新しいファイル名を指定してください。"; return; }
+                Launch(new[] { "short", destination.FileName }.Concat(sources.FileNames), false, "", shortExport: true);
+            }
+        }
     }
 
     static string SettingsFile()
@@ -239,7 +278,7 @@ sealed class StreamSmashWindow : Form
             { "capture", captureResolution }, { "preset", videoPreset }, { "resolution", resolution },
             { "fps", fps }, { "bitrate", bitrate }, { "encoder", encoderChoice }, { "folder", folder },
             { "clip", buffer }, { "audioPeaks", audioPeaks }, { "livePreview", livePreview },
-            { "overlay", overlay }, { "opacity", opacity }, { "volume", volume }
+            { "overlay", overlay }, { "opacity", opacity }, { "volume", volume }, { "autoShort", autoShort }
         };
     }
 
@@ -345,6 +384,11 @@ sealed class StreamSmashWindow : Form
         }
         if (stop.Enabled) actions.Add("/stop");
         if (save.Enabled) actions.Add("/clip");
+        if (markers.Enabled) {
+            actions.Add("/mark-moment");
+            actions.Add("/mark-knockout");
+            actions.Add("/mark-match-end");
+        }
         return actions;
     }
 
@@ -375,6 +419,9 @@ sealed class StreamSmashWindow : Form
                 case "/stream": StartRecording(false); break;
                 case "/stop": StopRecording(); break;
                 case "/clip": SaveHighlight(); break;
+                case "/mark-moment": SaveMarker("moment"); break;
+                case "/mark-knockout": SaveMarker("knockout"); break;
+                case "/mark-match-end": SaveMarker("match-end"); break;
             }
         }
     }
@@ -445,6 +492,9 @@ sealed class StreamSmashWindow : Form
         audioPeaks.Enabled = idle && buffer.SelectedIndex > 0;
         chooseOverlay.Enabled = idle;
         cameraUrl.Enabled = idle;
+        markers.Enabled = recording && !idle && !stopping;
+        makeShort.Enabled = idle;
+        autoShort.Enabled = idle;
         volume.Enabled = idle;
         clearOverlay.Enabled = opacity.Enabled = idle && overlay.Text.Length > 0;
         preview.SettingsEnabled = idle;
@@ -508,7 +558,7 @@ sealed class StreamSmashWindow : Form
         return "\"" + Regex.Replace(escaped, @"(\\+)$", "$1$1") + "\"";
     }
 
-    void Launch(IEnumerable<string> args, bool record, string destination, bool onlyPreview = false)
+    void Launch(IEnumerable<string> args, bool record, string destination, bool onlyPreview = false, bool shortExport = false)
     {
         var info = new ProcessStartInfo {
             FileName = Engine, Arguments = string.Join(" ", args.Select(Quote)), UseShellExecute = false,
@@ -531,10 +581,12 @@ sealed class StreamSmashWindow : Form
         closedPipes = 0;
         engine = child;
         recording = record;
+        if (record) currentRecording = null;
+        exporting = shortExport;
         previewing = onlyPreview;
         stopping = false;
         highlightPending = false;
-        status.Text = record ? "録画を開始しています…" : onlyPreview ? "プレビュー中" : "接続機器を検索しています…";
+        status.Text = record ? "録画を開始しています…" : onlyPreview ? "プレビュー中" : shortExport ? "ショート動画を書き出しています…" : "接続機器を検索しています…";
         UpdateControls();
         child.BeginOutputReadLine();
         child.BeginErrorReadLine();
@@ -569,11 +621,36 @@ sealed class StreamSmashWindow : Form
         } catch (IOException error) { clipStatus.Text = error.Message; }
     }
 
+    void SaveMarker(string kind)
+    {
+        if (!markers.Enabled || engine == null || engine.HasExited) return;
+        try {
+            engine.StandardInput.WriteLine("mark " + kind);
+            engine.StandardInput.Flush();
+        } catch (IOException error) { clipStatus.Text = error.Message; }
+    }
+
     void ReadActivity()
     {
         if (engine == null) return;
         string line;
         while (messages.TryDequeue(out line)) {
+            if (recording && line.StartsWith("Recording: ", StringComparison.Ordinal))
+                currentRecording = Path.Combine(Path.GetFullPath(folder.Text), Path.GetFileName(line.Substring("Recording: ".Length)));
+            if (line.StartsWith("Marker saved: ", StringComparison.Ordinal)) {
+                var marker = line.Substring("Marker saved: ".Length).Split(' ');
+                if (marker.Length == 3) {
+                    string kind = marker[0] == "knockout" ? "撃墜" : marker[0] == "match-end" ? "試合終了" : "注目";
+                    clipStatus.Text = mobileResult = string.Format("{0}  {1}（マーカー {2} 件）", kind, marker[1], marker[2]);
+                    continue;
+                }
+            }
+            if (line.StartsWith("Marker unavailable: ", StringComparison.Ordinal))
+                clipStatus.Text = mobileResult = "マーカーを保存できませんでした。録画が進んでから試してください。";
+            if (line.StartsWith("Short saved: ", StringComparison.Ordinal)) {
+                latestClip = line.Substring("Short saved: ".Length);
+                openClip.Enabled = true;
+            }
             if (line.StartsWith("Audio level: ", StringComparison.Ordinal)) {
                 double level;
                 if (double.TryParse(line.Substring("Audio level: ".Length), NumberStyles.Float,
@@ -619,11 +696,13 @@ sealed class StreamSmashWindow : Form
         if (!engine.HasExited || Interlocked.CompareExchange(ref closedPipes, 0, 0) != 2 || !messages.IsEmpty) return;
         bool wasCapture = recording || previewing;
         bool beginRecording = recordAfterPreview && !closing;
+        bool beginShort = recording && !closing && engine.ExitCode == 0 && autoShort.Checked && currentRecording != null;
         status.Text = engine.ExitCode == 0
-            ? (recording ? "録画を保存しました" : previewing ? "プレビューを停止しました" : string.Format("映像機器 {0} 台・音声機器 {1} 台", source.Items.Count, audio.Items.Count))
+            ? (exporting ? "ショート動画を保存しました" : recording ? "録画を保存しました" : previewing ? "プレビューを停止しました" : string.Format("映像機器 {0} 台・音声機器 {1} 台", source.Items.Count, audio.Items.Count))
             : "処理に失敗しました。詳細はログを確認してください。";
         engine.Dispose();
         engine = null;
+        exporting = false;
         audioLevel.Value = 0;
         previewing = false;
         recordAfterPreview = false;
@@ -631,5 +710,9 @@ sealed class StreamSmashWindow : Form
         UpdateControls();
         if (closing) Close();
         else if (beginRecording) StartCapture(false);
+        else if (beginShort) {
+            string output = Path.ChangeExtension(currentRecording, ".short.mp4");
+            Launch(new[] { "short", output, currentRecording }, false, "", shortExport: true);
+        }
     }
 }

@@ -136,7 +136,8 @@ sealed class MobileRemote : IDisposable
 
     static bool IsAction(string path)
     {
-        return path == "/preview-start" || path == "/record" || path == "/stream" || path == "/stop" || path == "/clip";
+        return path == "/preview-start" || path == "/record" || path == "/stream" || path == "/stop" ||
+            path == "/clip" || path == "/mark-moment" || path == "/mark-knockout" || path == "/mark-match-end";
     }
 
     bool EqualKey(string value)
