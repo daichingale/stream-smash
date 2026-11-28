@@ -16,6 +16,7 @@ sealed class MobileRemote : IDisposable
     readonly Action<string> enqueue;
     readonly Func<string> snapshot;
     readonly Func<byte[]> preview;
+    readonly bool tailnetOnly;
     readonly object gate = new object();
     readonly HashSet<TcpClient> clients = new HashSet<TcpClient>();
     volatile bool disposed;
@@ -25,9 +26,10 @@ sealed class MobileRemote : IDisposable
     public string Address { get; private set; }
     public string PairingUrl { get { return Address + "#" + key; } }
 
-    public MobileRemote(IPAddress ip, byte[] page, Action<string> enqueue, Func<string> snapshot, Func<byte[]> preview)
+    public MobileRemote(IPAddress ip, byte[] page, Action<string> enqueue, Func<string> snapshot, Func<byte[]> preview, bool tailnetOnly = false)
     {
         if (ip.AddressFamily != AddressFamily.InterNetwork) throw new ArgumentException("IPv4 only");
+        if (tailnetOnly && !IsTailnetAddress(ip)) throw new ArgumentException("A Tailscale IPv4 address is required");
         byte[] secret = new byte[16];
         using (var random = RandomNumberGenerator.Create()) random.GetBytes(secret);
         key = Convert.ToBase64String(secret).TrimEnd('=').Replace('+', '-').Replace('/', '_');
@@ -35,7 +37,9 @@ sealed class MobileRemote : IDisposable
         this.enqueue = enqueue;
         this.snapshot = snapshot;
         this.preview = preview;
+        this.tailnetOnly = tailnetOnly;
         listener = new TcpListener(ip, 0);
+        listener.ExclusiveAddressUse = true;
         listener.Start(8);
         Address = "http://" + listener.LocalEndpoint;
         new Thread(Accept) { IsBackground = true }.Start();
@@ -48,12 +52,22 @@ sealed class MobileRemote : IDisposable
             try { client = listener.AcceptTcpClient(); }
             catch (SocketException) { return; }
             catch (ObjectDisposedException) { return; }
+            if (tailnetOnly && !IsTailnetAddress(((IPEndPoint)client.Client.RemoteEndPoint).Address)) {
+                client.Close();
+                continue;
+            }
             lock (gate) {
                 if (disposed || clients.Count >= 8) { client.Close(); continue; }
                 clients.Add(client);
             }
             ThreadPool.QueueUserWorkItem(_ => Serve(client));
         }
+    }
+
+    public static bool IsTailnetAddress(IPAddress address)
+    {
+        byte[] octets = address.GetAddressBytes();
+        return octets.Length == 4 && octets[0] == 100 && octets[1] >= 64 && octets[1] <= 127;
     }
 
     void Serve(TcpClient client)

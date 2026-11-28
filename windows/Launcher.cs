@@ -308,14 +308,14 @@ sealed class StreamSmashWindow : Form
     void OpenPhone()
     {
         if (pairing != null) { pairing.Activate(); return; }
-        pairing = new MobilePairing(ip => {
+        pairing = new MobilePairing((ip, tailnetOnly) => {
             StopMobile();
             var assembly = typeof(StreamSmashWindow).Assembly;
             using (var file = assembly.GetManifestResourceStream("StreamSmash.Mobile"))
             using (var body = new MemoryStream()) {
                 file.CopyTo(body);
                 mobile = new MobileRemote(ip, body.ToArray(), mobileActions.Enqueue,
-                    () => mobileSnapshot, preview.MobileImage);
+                    () => mobileSnapshot, preview.MobileImage, tailnetOnly);
             }
             PublishMobile();
             return mobile;

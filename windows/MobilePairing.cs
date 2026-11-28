@@ -8,7 +8,14 @@ using System.Windows.Forms;
 
 sealed class MobilePairing : Form
 {
-    readonly Func<IPAddress, MobileRemote> start;
+    sealed class Endpoint
+    {
+        public IPAddress Address;
+        public bool TailnetOnly;
+        public override string ToString() { return (TailnetOnly ? "外出先（Tailscale）  " : "同じWi-Fi・LAN  ") + Address; }
+    }
+
+    readonly Func<IPAddress, bool, MobileRemote> start;
     readonly Action stop;
     readonly ComboBox interfaces = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
     readonly PictureBox image = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White };
@@ -17,7 +24,7 @@ sealed class MobilePairing : Form
     readonly Button disable = new Button { Text = "無効にする", AutoSize = true, Enabled = false };
     readonly Button copy = new Button { Text = "URLをコピー", AutoSize = true, Enabled = false };
 
-    public MobilePairing(Func<IPAddress, MobileRemote> start, Action stop)
+    public MobilePairing(Func<IPAddress, bool, MobileRemote> start, Action stop)
     {
         this.start = start;
         this.stop = stop;
@@ -31,7 +38,10 @@ sealed class MobilePairing : Form
         table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var hint = new Label { Text = "PCと同じ信頼できるWi-Fiに接続し、QRを読み取ってください。\nこの画面を閉じるとスマホ操作が無効になります。", AutoSize = true };
+        var hint = new Label {
+            Text = "接続先を選んで、スマホでQRを読み取ってください。\n外出先からはPCとスマホのTailscaleを接続します。\nこの画面は最小化できます。閉じると接続は無効になります。",
+            AutoSize = true
+        };
         table.Controls.Add(hint, 0, 0);
         table.Controls.Add(interfaces, 0, 1);
         table.Controls.Add(image, 0, 2);
@@ -41,18 +51,25 @@ sealed class MobilePairing : Form
         table.Controls.Add(buttons, 0, 4);
         Controls.Add(table);
         var candidates = new HashSet<IPAddress>();
+        bool hasTailnet = false;
         foreach (var network in NetworkInterface.GetAllNetworkInterfaces()) {
             if (network.OperationalStatus != OperationalStatus.Up) continue;
+            bool tailnetAdapter = network.Name.StartsWith("Tailscale", StringComparison.OrdinalIgnoreCase)
+                || network.Description.StartsWith("Tailscale", StringComparison.OrdinalIgnoreCase);
             foreach (var ip in network.GetIPProperties().UnicastAddresses) {
                 if (ip.Address.AddressFamily != AddressFamily.InterNetwork) continue;
                 byte[] b = ip.Address.GetAddressBytes();
-                if ((b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168))
-                    && candidates.Add(ip.Address))
-                    interfaces.Items.Add(ip.Address);
+                bool lan = b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168);
+                bool tailnet = tailnetAdapter && MobileRemote.IsTailnetAddress(ip.Address);
+                if (!(lan || tailnet) || !candidates.Add(ip.Address)) continue;
+                interfaces.Items.Add(new Endpoint { Address = ip.Address, TailnetOnly = tailnet });
+                hasTailnet |= tailnet;
             }
         }
         if (interfaces.Items.Count > 0) interfaces.SelectedIndex = 0;
         else hint.Text += "\n利用できるローカルIPv4アドレスが見つかりません。";
+        if (!hasTailnet)
+            hint.Text += "\n外出先モードが見つかりません。PCのTailscaleを接続後、開き直してください。";
         enable.Enabled = interfaces.Items.Count > 0;
         enable.Click += (sender, args) => EnableRemote();
         disable.Click += (sender, args) => DisableRemote();
@@ -66,7 +83,8 @@ sealed class MobilePairing : Form
     void EnableRemote()
     {
         try {
-            var server = start((IPAddress)interfaces.SelectedItem);
+            var endpoint = (Endpoint)interfaces.SelectedItem;
+            var server = start(endpoint.Address, endpoint.TailnetOnly);
             link.Text = server.PairingUrl;
             image.Image = PairingQr.Draw(server.PairingUrl);
             interfaces.Enabled = enable.Enabled = false;
