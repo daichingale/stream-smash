@@ -748,8 +748,7 @@ fn capture_names(listing: &str) -> Vec<(&'static str, &str)> {
 }
 
 pub fn ffmpeg() -> Command {
-    let mut command =
-        Command::new(env::var_os("STREAM_SMASH_FFMPEG").unwrap_or_else(|| "ffmpeg".into()));
+    let mut command = smash_media::Backend::Ffmpeg.command(Some("STREAM_SMASH_FFMPEG"));
     command
         .env_remove("STREAM_SMASH_RTMP_URL")
         .env_remove("FFREPORT");

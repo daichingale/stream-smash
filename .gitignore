@@ -16,6 +16,7 @@
 *.ini
 !/StreamSmash.exe
 !/stream-smash.exe
+!/smash-media.exe
 *-connection.bin
 *-connection.json
 output-settings.json

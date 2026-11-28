@@ -1,0 +1,27 @@
+mod wav;
+
+pub use wav::{WaveFormat, WaveInfo, inspect_wave};
+
+use std::{env, process::Command};
+
+#[derive(Clone, Copy)]
+pub enum Backend {
+    Ffmpeg,
+    Ffprobe,
+}
+
+impl Backend {
+    /// Build a direct child process so callers can manage pipes and cancellation.
+    pub fn command(self, caller_override: Option<&str>) -> Command {
+        let (default, variable) = match self {
+            Self::Ffmpeg => ("ffmpeg", "SMASH_MEDIA_FFMPEG"),
+            Self::Ffprobe => ("ffprobe", "SMASH_MEDIA_FFPROBE"),
+        };
+        Command::new(
+            caller_override
+                .and_then(env::var_os)
+                .or_else(|| env::var_os(variable))
+                .unwrap_or_else(|| default.into()),
+        )
+    }
+}

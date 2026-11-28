@@ -1,0 +1,10 @@
+[package]
+name = "smash-media"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+description = "Standalone media command-line tools and compatibility backend"
+
+[lints.rust]
+unsafe_code = "forbid"
