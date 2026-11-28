@@ -1,3 +1,11 @@
+pub mod capture_cli;
+pub mod convert;
+mod highlight;
+mod markers;
+mod session;
+mod shorts;
+mod stream;
+mod video;
 mod wav;
 
 pub use wav::{WaveFormat, WaveInfo, inspect_wave};
@@ -23,5 +31,14 @@ impl Backend {
                 .or_else(|| env::var_os(variable))
                 .unwrap_or_else(|| default.into()),
         )
+    }
+
+    fn managed_command(self, caller_override: &str) -> Command {
+        let mut command = self.command(Some(caller_override));
+        command
+            .env_remove("SMASH_MEDIA_RTMP_URL")
+            .env_remove("STREAM_SMASH_RTMP_URL")
+            .env_remove("FFREPORT");
+        command
     }
 }

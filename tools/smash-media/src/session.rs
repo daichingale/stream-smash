@@ -227,8 +227,10 @@ impl Session {
             return Ok(());
         }
         let url = if self.stream {
-            let url = env::var("STREAM_SMASH_RTMP_URL")
-                .map_err(|_| "Set STREAM_SMASH_RTMP_URL before using --stream")?;
+            let url = env::var_os("STREAM_SMASH_RTMP_URL")
+                .or_else(|| env::var_os("SMASH_MEDIA_RTMP_URL"))
+                .and_then(|url| url.into_string().ok())
+                .ok_or("Set SMASH_MEDIA_RTMP_URL or STREAM_SMASH_RTMP_URL before streaming")?;
             stream::validate_url(&url)?;
             Some(url)
         } else {
@@ -748,11 +750,7 @@ fn capture_names(listing: &str) -> Vec<(&'static str, &str)> {
 }
 
 pub fn ffmpeg() -> Command {
-    let mut command = smash_media::Backend::Ffmpeg.command(Some("STREAM_SMASH_FFMPEG"));
-    command
-        .env_remove("STREAM_SMASH_RTMP_URL")
-        .env_remove("FFREPORT");
-    command
+    crate::Backend::Ffmpeg.managed_command("STREAM_SMASH_FFMPEG")
 }
 
 fn read_progress(stdout: impl io::Read, retries: &AtomicU64, media_clock: &AtomicU64) {

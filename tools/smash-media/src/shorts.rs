@@ -231,8 +231,8 @@ fn duration(path: &Path) -> Result<f64> {
 }
 
 fn probe(path: &Path, arguments: &[&str]) -> Result<String> {
-    let result = smash_media::Backend::Ffprobe
-        .command(Some("STREAM_SMASH_FFPROBE"))
+    let result = crate::Backend::Ffprobe
+        .managed_command("STREAM_SMASH_FFPROBE")
         .args(["-v", "error"])
         .args(arguments)
         .args(["-of", "default=noprint_wrappers=1:nokey=1"])

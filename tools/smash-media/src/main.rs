@@ -1,4 +1,4 @@
-use std::{env, error::Error, fs::File, process::ExitCode};
+use std::{env, error::Error, ffi::OsString, fs::File, path::PathBuf, process::ExitCode};
 
 use smash_media::{Backend, inspect_wave};
 
@@ -20,6 +20,16 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some(action) => action.to_str().ok_or("Command name must be UTF-8")?,
     };
     match action {
+        "devices" | "record" | "stream" | "preview" | "short" => {
+            let args = args
+                .map(|arg| {
+                    arg.into_string()
+                        .map_err(|_| "Capture arguments must be UTF-8")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            smash_media::capture_cli::run("smash-media", std::iter::once(action.into()).chain(args))
+        }
+        "convert" => convert(args),
         "ffmpeg" => run_backend(Backend::Ffmpeg, args),
         "ffprobe" => run_backend(Backend::Ffprobe, args),
         "info" => {
@@ -56,6 +66,20 @@ fn print_help() {
         "Smash Media {}\n\n  smash-media info INPUT.wav       Inspect a PCM or float WAV natively\n  smash-media ffmpeg ARGS...       Use the FFmpeg compatibility backend\n  smash-media ffprobe ARGS...      Use the FFprobe compatibility backend",
         env!("CARGO_PKG_VERSION")
     );
+    println!("\n  smash-media convert INPUT OUTPUT [--copy]   Convert to MP4/MKV/WebM/M4A/WAV\n");
+    smash_media::capture_cli::print_help("smash-media");
+}
+
+fn convert(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
+    let usage = "Use smash-media convert INPUT OUTPUT [--copy]";
+    let input = PathBuf::from(args.next().ok_or(usage)?);
+    let output = PathBuf::from(args.next().ok_or(usage)?);
+    let copy_streams = match args.next() {
+        None => false,
+        Some(flag) if flag == "--copy" && args.next().is_none() => true,
+        _ => return Err(usage.into()),
+    };
+    smash_media::convert::run(&input, &output, copy_streams)
 }
 
 fn run_backend(

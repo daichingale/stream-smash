@@ -1,20 +1,41 @@
-# Smash Media 0.1.0
+# Smash Media 0.2.0
 
-単独で使えるRust製のメディア処理CLIです。このクレートの公開APIをStream Smashも使用します。アプリと同じリポジトリで管理し、別の実行ファイルとしてビルドします。
+録画、RTMP(S)配信、ファイル変換を行うRust製CLIです。Windowsでは展開先でPowerShellを開き、同梱の `smash-media.exe` を使えます。録画、配信、変換にはFFmpegが必要です。縦型ショートの書き出しにはFFprobeも必要です。
 
-```text
-smash-media info "収録音声.wav"
-smash-media ffmpeg -i input.mkv -c copy output.mp4
-smash-media ffprobe -v error -show_streams input.mkv
+## 録画・配信
+
+```powershell
+.\smash-media.exe record --test-pattern --size 1280x720 --fps 60 --seconds 10 --output-dir ".\録画"
+.\smash-media.exe devices
+.\smash-media.exe record --video-device "キャプチャー機器名" --audio-device "音声機器名" --output-dir ".\録画"
+$env:SMASH_MEDIA_RTMP_URL = 'rtmps://配信先/配信キー'
+.\smash-media.exe stream --video-device "キャプチャー機器名" --audio-device "音声機器名" --output-dir ".\録画"
+Remove-Item Env:SMASH_MEDIA_RTMP_URL
 ```
 
-| コマンド | 処理 |
+ファイルを入力する場合は `--input "試合.mkv"` を使います。配信中もMKVを保存し、接続が切れたときは録画を続けながら再接続します。停止は `q` を入力してEnterを押します。画質、エンコーダー、プレビュー、オーバーレイの指定方法は `--help` で確認できます。
+
+## 変換
+
+```powershell
+.\smash-media.exe convert "試合.mkv" "共有用.mp4"
+.\smash-media.exe convert "試合.mkv" "編集用.mp4" --copy
+.\smash-media.exe convert "試合.mkv" "音声.wav"
+```
+
+| 出力 | 標準の変換 |
 | --- | --- |
-| `info` | PCM・IEEE floatのRIFF/WAVEをRustで解析します。音声データは読み込まず、形式・チャンネル・サンプル数と時間を表示します。 |
-| `ffmpeg` / `ffprobe` | 引数を既存のFFmpeg / FFprobeに渡し、標準入出力と終了コードを使います。 |
+| MP4 / MKV | H.264映像とAAC音声 |
+| WebM | VP9映像とOpus音声 |
+| M4A | AAC音声 |
+| WAV | 16-bit PCM音声 |
 
-互換コマンドの実行先は `SMASH_MEDIA_FFMPEG` と `SMASH_MEDIA_FFPROBE` で指定できます。未指定の場合はPATHから検索します。Stream Smashではアプリ側の既存の設定を優先し、互換バックエンドを直接子プロセスとして起動するので、停止、ログ取得、配信の再接続に使うプロセス管理を維持します。
+`--copy` はMP4・MKV・WebM向けです。入力コーデックが出力先に対応している場合に、再エンコードせず最初の映像と音声を移します。変換は同名の既存ファイルを保護します。
 
-単体でビルドするには、リポジトリのルートで `cargo build --locked --release -p smash-media` を実行します。Windowsでは `target/release/smash-media.exe` に出力します。
+## その他のコマンド
 
-互換性の対象はCLIの引数、出力形式、フィルター、終了コードです。現行のRust実装はWAVメタデータ読み取りに対応し、録画・変換・ネットワーク出力は互換バックエンドが担当します。Stream Smash経由の録画や配信の回帰確認には、ルートの `tests/recording_performance.py` と `tests/rtmp_reconnect.py` を使います。
+- `smash-media info INPUT.wav` はPCM・IEEE floatのWAVをRustで解析します。FFmpegは不要です。
+- `smash-media ffmpeg ARGS...` と `smash-media ffprobe ARGS...` は互換バックエンドに引数を渡します。
+- `SMASH_MEDIA_FFMPEG` と `SMASH_MEDIA_FFPROBE` で実行先を指定できます。録画・配信・変換では、既存のアプリ側の実行先設定を優先します。
+
+単体でビルドするには、リポジトリのルートで `cargo build --locked --release -p smash-media` を実行します。Stream Smashも同じRustの録画・配信処理を利用します。

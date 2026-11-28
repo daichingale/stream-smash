@@ -8,7 +8,9 @@ import threading
 import time
 
 base = Path(__file__).resolve().parents[1]
-exe = base / "target" / "debug" / ("stream-smash.exe" if os.name == "nt" else "stream-smash")
+standalone = "--smash-media" in sys.argv
+binary = "smash-media" if standalone else "stream-smash"
+exe = base / "target" / "debug" / (f"{binary}.exe" if os.name == "nt" else binary)
 root = base / "target" / "verify-media" / str(time.time_ns())
 root.mkdir(parents=True)
 proxy = socket.create_server(("127.0.0.1", 0))
@@ -87,7 +89,7 @@ first = receiver("before-drop.flv")
 second = None
 sender = None
 sender_log = (root / "sender.log").open("w+", encoding="utf-8")
-encoder = sys.argv[1] if len(sys.argv) > 1 else "cpu"
+encoder = next((arg for arg in sys.argv[1:] if not arg.startswith("--")), "cpu")
 size, fps, bitrate = ("1920x1080", "60", "17000") if "--hd" in sys.argv else ("320x180", "30", "6000")
 expected_frames = int(fps) * 15
 overlay_args = []
@@ -101,12 +103,13 @@ if "--overlay" in sys.argv:
 try:
     time.sleep(.4)
     sender = subprocess.Popen([
-        str(exe), "record", "--test-pattern", "--size", size, "--fps", fps,
+        str(exe), "stream" if standalone else "record", "--test-pattern", "--size", size, "--fps", fps,
         "--encoder", encoder, "--bitrate", bitrate,
-        "--seconds", "15", "--stream", "--highlights", "10", "--output-dir", str(root),
+        "--seconds", "15", *([] if standalone else ["--stream"]),
+        "--highlights", "10", "--output-dir", str(root),
         "--preview-image", str(root / "preview.jpg"),
         *overlay_args,
-    ], env={**os.environ, "STREAM_SMASH_RTMP_URL": url},
+    ], env={**os.environ, ("SMASH_MEDIA_RTMP_URL" if standalone else "STREAM_SMASH_RTMP_URL"): url},
        stdout=sender_log, stderr=subprocess.STDOUT, stdin=subprocess.PIPE, text=True)
     wait_received(first, "before-drop.flv")
     preview_path = root / "preview.jpg"
