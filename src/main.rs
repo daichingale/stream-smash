@@ -124,6 +124,10 @@ fn run() -> Result<(), Box<dyn Error>> {
                         session.preview_port = Some(value()?.parse()?);
                         None
                     }
+                    "--preview-bgr24" => {
+                        session.preview_bgr24 = true;
+                        None
+                    }
                     "--preview-size" => {
                         session.preview_size = parse_size(&value()?)?;
                         None
@@ -198,6 +202,7 @@ fn print_help() {
          Add --preview-image PATH to record for a live JPEG preview.\n\n\
          While recording, enter mark moment / mark knockout / mark match-end to write a CSV marker.\n\n\
          --preview-port PORT sends fixed-size BGRA frames to a loopback reader.\n\n\
+         --preview-bgr24 sends packed BGR24 instead of BGRA on --preview-port.\n\
          --camera-url URL adds a local MJPEG or RTSP inset. --camera-file FILE uses a local video.\n\
          --audio-volume 0-100 adjusts recording audio. --audio-meter prints level updates.\n\n\
          --preview-size WIDTHxHEIGHT, --preview-fps 1-60, --preview-quality 1-100\n\

@@ -73,7 +73,7 @@ sealed class PreviewPane : Panel
     public string[] Arguments()
     {
         return new[] {
-            "--preview-port", feed.Port.ToString(), "--preview-size", resolution.Text,
+            "--preview-port", feed.Port.ToString(), "--preview-bgr24", "--preview-size", resolution.Text,
             "--preview-fps", fps.Value.ToString(), "--preview-quality", quality.SelectedIndex == 0 ? "84" : "95"
         };
     }
@@ -145,7 +145,7 @@ sealed class PreviewPane : Panel
         var dimensions = resolution.Text.Split('x');
         int width = int.Parse(dimensions[0]), height = int.Parse(dimensions[1]);
         feed = new PreviewFeed(width, height, QueueFrame);
-        frame = new Bitmap(width, height, PixelFormat.Format32bppRgb);
+        frame = new Bitmap(width, height, PixelFormat.Format24bppRgb);
         displayed = 0;
         displayClock.Reset();
         state.Text = "映像を待っています…";

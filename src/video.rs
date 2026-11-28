@@ -27,6 +27,18 @@ impl Quality {
     pub fn scale_filter(self) -> &'static str {
         self.pick("fast_bilinear", "bicubic", "lanczos")
     }
+
+    pub fn filter_threads(self) -> &'static str {
+        self.pick("2", "3", "4")
+    }
+
+    pub fn capture_buffer(self, (width, height): (u16, u16)) -> String {
+        let mib = 1024 * 1024;
+        let frames = self.pick(4, 8, 12);
+        let frame_bytes = u64::from(width) * u64::from(height) * 4;
+        let bytes = (frames * frame_bytes).clamp(self.pick(24, 48, 96) * mib, 256 * mib);
+        format!("{}M", bytes.div_ceil(mib))
+    }
 }
 
 impl FromStr for Quality {
@@ -127,11 +139,19 @@ impl Encoder {
         match self {
             Self::Cpu | Self::Auto => {
                 let preset = quality.pick("superfast", "veryfast", "fast");
+                let threads = quality.pick("4", "6", "8");
+                let tuning = quality.pick(
+                    "repeat-headers=1:scenecut=0",
+                    "repeat-headers=1:scenecut=0",
+                    "repeat-headers=1:scenecut=0:aq-mode=3:aq-strength=1.1",
+                );
                 command.args([
                     "-preset",
                     preset,
+                    "-threads:v",
+                    threads,
                     "-x264-params",
-                    "repeat-headers=1:scenecut=0",
+                    tuning,
                 ]);
                 if matches!(quality, Quality::Fast) {
                     command.args(["-tune", "zerolatency"]);

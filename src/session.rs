@@ -104,6 +104,7 @@ pub struct Session {
     pub capture_size: CaptureSize,
     pub preview_image: Option<PathBuf>,
     pub preview_port: Option<u16>,
+    pub preview_bgr24: bool,
     pub preview_only: bool,
     pub preview_size: (u16, u16),
     pub preview_fps: u16,
@@ -132,6 +133,7 @@ impl Default for Session {
             capture_size: CaptureSize::MatchOutput,
             preview_image: None,
             preview_port: None,
+            preview_bgr24: false,
             preview_only: false,
             preview_size: (640, 360),
             preview_fps: 30,
@@ -195,6 +197,9 @@ impl Session {
         if self.preview_port == Some(0) || (preview.is_some() && self.preview_port.is_some()) {
             return Err("Choose either --preview-image or a nonzero --preview-port".into());
         }
+        if self.preview_bgr24 && self.preview_port.is_none() {
+            return Err("--preview-bgr24 requires --preview-port".into());
+        }
         let has_preview = preview.is_some() || self.preview_port.is_some();
         if preview.as_ref().is_some_and(|path| {
             path.exists() || !path.parent().is_some_and(|parent| parent.is_dir())
@@ -210,6 +215,7 @@ impl Session {
             }
             let mut command = ffmpeg();
             command.args(["-hide_banner", "-loglevel", "warning", "-nostats", "-n"]);
+            self.limit_filters(&mut command);
             self.add_input(&mut command, false)?;
             if composited {
                 self.add_composition(&mut command, overlay.as_deref(), false, true)?;
@@ -238,6 +244,7 @@ impl Session {
             "-progress",
             "pipe:1",
         ]);
+        self.limit_filters(&mut command);
         let audio_map = self.add_input(&mut command, true)?;
         if composited {
             self.add_composition(&mut command, overlay.as_deref(), true, has_preview)?;
@@ -559,7 +566,7 @@ impl Session {
                 "-c:v",
                 "rawvideo",
                 "-pix_fmt",
-                "bgra",
+                if self.preview_bgr24 { "bgr24" } else { "bgra" },
                 "-threads:v",
                 "1",
                 "-f",
@@ -623,7 +630,10 @@ impl Session {
                 if with_audio && let Some(audio) = audio {
                     devices.push_str(&format!(":audio={audio}"));
                 }
-                command.args(["-f", "dshow", "-rtbufsize", "256M"]);
+                let queue = self
+                    .directshow_size()
+                    .map_or_else(|| "256M".into(), |size| self.quality.capture_buffer(size));
+                command.args(["-f", "dshow", "-rtbufsize", &queue]);
                 if let Some((width, height)) = self.directshow_size() {
                     command.args([
                         "-video_size",
@@ -639,6 +649,16 @@ impl Session {
             }
         }
         Ok("0:a:0?")
+    }
+
+    fn limit_filters(&self, command: &mut Command) {
+        let threads = self.quality.filter_threads();
+        command.args([
+            "-filter_threads",
+            threads,
+            "-filter_complex_threads",
+            threads,
+        ]);
     }
 }
 

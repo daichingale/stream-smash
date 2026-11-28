@@ -13,7 +13,7 @@ sealed class PreviewFeed : IDisposable
     readonly object gate = new object();
     readonly int width, height;
     readonly Action notify;
-    byte[] incoming, waiting, painting;
+    byte[] incoming, waiting;
     TcpClient client;
     bool ready, stopped;
     volatile bool disconnected;
@@ -25,9 +25,8 @@ sealed class PreviewFeed : IDisposable
         this.width = width;
         this.height = height;
         this.notify = notify;
-        incoming = new byte[width * height * 4];
+        incoming = new byte[width * height * 3];
         waiting = new byte[incoming.Length];
-        painting = new byte[incoming.Length];
         listener.Start(1);
         Port = ((IPEndPoint)listener.LocalEndpoint).Port;
         new Thread(Receive) { IsBackground = true }.Start();
@@ -73,18 +72,18 @@ sealed class PreviewFeed : IDisposable
     {
         lock (gate) {
             if (!ready || stopped) return false;
-            var old = painting;
-            painting = waiting;
-            waiting = old;
+            var data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
+            try {
+                int rowBytes = width * 3;
+                if (data.Stride == rowBytes) Marshal.Copy(waiting, 0, data.Scan0, waiting.Length);
+                else {
+                    for (int row = 0; row < height; row++)
+                        Marshal.Copy(waiting, row * rowBytes, IntPtr.Add(data.Scan0, row * data.Stride), rowBytes);
+                }
+            } finally { bitmap.UnlockBits(data); }
             ready = false;
+            return true;
         }
-        var data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
-        try {
-            Marshal.Copy(painting, 0, data.Scan0, painting.Length);
-        } finally {
-            bitmap.UnlockBits(data);
-        }
-        return true;
     }
 
     public void Dispose()
