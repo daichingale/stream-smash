@@ -1,6 +1,17 @@
-# Smash Media 0.2.0
+# Smash Media 0.3.0
 
-録画、RTMP(S)配信、ファイル変換を行うRust製CLIです。Windowsでは展開先でPowerShellを開き、同梱の `smash-media.exe` を使えます。録画、配信、変換にはFFmpegが必要です。縦型ショートの書き出しにはFFprobeも必要です。
+録画、RTMP(S)配信、ファイル変換を行うRust製CLIです。Windowsでは展開先でPowerShellを開き、同梱の `smash-media.exe` を使えます。DirectShow録画、RTMP(S)配信、下記以外の変換にはFFmpegが必要です。縦型ショートの書き出しにはFFprobeも必要です。
+
+## FFmpeg不要の処理
+
+```powershell
+.\smash-media.exe convert "素材.y4m" "素材.avi"
+.\smash-media.exe trim-wave "音声.wav" "先頭10秒.wav" 0 480000
+```
+
+- YUV4MPEG2はファイルまたは標準入力（`convert - OUTPUT.avi`）から読み込めます。8ビット4:2:0のプログレッシブ映像を画素値とフレームレートを保ったまま非圧縮I420 AVIに格納します。映像専用、最大3840×2160、RIFFの約4 GiBまでです。
+- WAVは開始フレームを含み、終了フレームの直前までを抽出します。48 kHzの例では0から480000までが10秒です。PCMとIEEE floatに対応し、元のチャンネル、ビット深度、サンプルレート、サンプル値を保ちます。補助メタデータは出力時に省きます。
+- 回帰テストは `cargo build --locked --release -p smash-media` の後に `python tests/native_media.py` を実行します。変換にはFFmpeg・FFprobeのない環境を使い、テスト側ではFFmpegでAVIの画素値を照合します。
 
 ## 録画・配信
 

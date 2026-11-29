@@ -9,7 +9,37 @@ use std::{
 
 use crate::session::ffmpeg;
 
+pub fn trim_wave(input: &Path, output: &Path, start: u64, end: u64) -> Result<(), Box<dyn Error>> {
+    if !output
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
+    {
+        return Err("Use a .wav output file".into());
+    }
+    write_new(output, "wav", |temporary| {
+        crate::wav::trim_wave(File::open(input)?, File::create(temporary)?, start, end)?;
+        Ok(())
+    })
+}
+
 pub fn run(input: &Path, output: &Path, copy_streams: bool) -> Result<(), Box<dyn Error>> {
+    if output
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("avi"))
+        && (input == Path::new("-")
+            || input
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("y4m")))
+    {
+        return write_new(output, "avi", |temporary| {
+            let file = File::create(temporary)?;
+            if input == Path::new("-") {
+                crate::avi::mux(io::stdin().lock(), file)
+            } else {
+                crate::avi::mux(File::open(input)?, file)
+            }
+        });
+    }
     let input = input.canonicalize()?;
     if !input.is_file() {
         return Err("Conversion requires a local input file".into());
@@ -87,20 +117,35 @@ pub fn run(input: &Path, output: &Path, copy_streams: bool) -> Result<(), Box<dy
     if matches!(container, "mp4" | "ipod") {
         command.args(["-movflags", "+faststart"]);
     }
+    write_new(&output, &extension, |temporary| {
+        let status = command
+            .args(["-f", container])
+            .arg(temporary)
+            .stdin(Stdio::null())
+            .status()?;
+        if !status.success() {
+            return Err(format!("Conversion failed ({status})").into());
+        }
+        Ok(())
+    })
+}
+
+pub(crate) fn write_new(
+    output: &Path,
+    extension: &str,
+    write: impl FnOnce(&Path) -> Result<(), Box<dyn Error>>,
+) -> Result<(), Box<dyn Error>> {
+    let output = std::path::absolute(output)?;
+    if output.symlink_metadata().is_ok() {
+        return Err("Select a new output file. Existing files are preserved.".into());
+    }
     let parent = output.parent().ok_or("Select an output file")?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let scratch = parent.join(format!(".smash-media-{}-{stamp}", process::id()));
     fs::create_dir(&scratch)?;
     let scratch = Scratch(scratch);
     let temporary = scratch.0.join("output").with_extension(extension);
-    let status = command
-        .args(["-f", container])
-        .arg(&temporary)
-        .stdin(Stdio::null())
-        .status()?;
-    if !status.success() {
-        return Err(format!("Conversion failed ({status})").into());
-    }
+    write(&temporary)?;
     publish(&temporary, &output)?;
     println!("Converted: {}", output.display());
     Ok(())

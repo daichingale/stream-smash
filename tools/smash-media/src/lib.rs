@@ -1,3 +1,4 @@
+mod avi;
 pub mod capture_cli;
 pub mod convert;
 mod highlight;

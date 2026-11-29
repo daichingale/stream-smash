@@ -1,6 +1,6 @@
 use std::{
     fmt,
-    io::{self, Read, Seek, SeekFrom},
+    io::{self, Read, Seek, SeekFrom, Write},
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -35,6 +35,17 @@ impl WaveInfo {
 
 /// Read RIFF/WAVE metadata without allocating or decoding the audio data.
 pub fn inspect_wave(mut input: impl Read + Seek) -> io::Result<WaveInfo> {
+    Ok(parse(&mut input)?.info)
+}
+
+struct Layout {
+    info: WaveInfo,
+    format_chunk: (u64, u64),
+    data_start: u64,
+    block_alignment: u64,
+}
+
+fn parse(input: &mut (impl Read + Seek)) -> io::Result<Layout> {
     let length = input.seek(SeekFrom::End(0))?;
     input.rewind()?;
     let mut header = [0; 12];
@@ -58,26 +69,92 @@ pub fn inspect_wave(mut input: impl Read + Seek) -> io::Result<WaveInfo> {
         let mut chunk = [0; 8];
         input.read_exact(&mut chunk)?;
         let size = u64::from(le32(&chunk[4..]));
+        let payload = position + 8;
         position += 8 + size + size % 2;
         if position > end {
             return Err(invalid("WAVE chunk extends beyond RIFF"));
         }
         match &chunk[..4] {
-            b"fmt " if format.is_none() => format = Some(read_format(&mut input, size)?),
-            b"data" if data_length.is_none() => data_length = Some(size),
+            b"fmt " if format.is_none() => {
+                let (info, alignment) = read_format(input, size)?;
+                format = Some((info, alignment, (payload - 8, 8 + size + size % 2)));
+            }
+            b"data" if data_length.is_none() => data_length = Some((payload, size)),
             b"fmt " | b"data" => return Err(invalid("Duplicate WAVE format or data chunk")),
             _ => {}
         }
     }
 
-    let (mut format, block_alignment) = format.ok_or_else(|| invalid("Missing WAVE format"))?;
-    let data_length = data_length.ok_or_else(|| invalid("Missing WAVE audio data"))?;
+    let (mut info, block_alignment, format_chunk) =
+        format.ok_or_else(|| invalid("Missing WAVE format"))?;
+    let (data_start, data_length) =
+        data_length.ok_or_else(|| invalid("Missing WAVE audio data"))?;
     let block_alignment = u64::from(block_alignment);
     if data_length % block_alignment != 0 {
         return Err(invalid("Incomplete WAVE sample frame"));
     }
-    format.frames = data_length / block_alignment;
-    Ok(format)
+    info.frames = data_length / block_alignment;
+    Ok(Layout {
+        info,
+        format_chunk,
+        data_start,
+        block_alignment,
+    })
+}
+
+/// Copy a half-open sample-frame range while preserving the sample bytes and format.
+pub fn trim_wave(
+    mut input: impl Read + Seek,
+    mut output: impl Write,
+    start: u64,
+    end: u64,
+) -> io::Result<()> {
+    let layout = parse(&mut input)?;
+    if start >= end || end > layout.info.frames {
+        return Err(invalid("Require 0 <= start < end <= total sample frames"));
+    }
+    let length = (end - start) * layout.block_alignment;
+    let fact_size = if layout.info.format == WaveFormat::Float {
+        12
+    } else {
+        0
+    };
+    let (format_start, format_length) = layout.format_chunk;
+    let riff_size = u32::try_from(4 + format_length + fact_size + 8 + length + length % 2)
+        .map_err(|_| invalid("Output exceeds RIFF size limits"))?;
+    output.write_all(b"RIFF")?;
+    output.write_all(&riff_size.to_le_bytes())?;
+    output.write_all(b"WAVE")?;
+    copy_range(&mut input, &mut output, format_start, format_length)?;
+    if fact_size != 0 {
+        output.write_all(b"fact\x04\0\0\0")?;
+        output.write_all(&((end - start) as u32).to_le_bytes())?;
+    }
+    output.write_all(b"data")?;
+    output.write_all(&(length as u32).to_le_bytes())?;
+    copy_range(
+        &mut input,
+        &mut output,
+        layout.data_start + start * layout.block_alignment,
+        length,
+    )?;
+    if !length.is_multiple_of(2) {
+        output.write_all(&[0])?;
+    }
+    Ok(())
+}
+
+fn copy_range(
+    input: &mut (impl Read + Seek),
+    output: &mut impl Write,
+    start: u64,
+    length: u64,
+) -> io::Result<()> {
+    input.seek(SeekFrom::Start(start))?;
+    if io::copy(&mut input.take(length), output)? != length {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(())
 }
 
 fn read_format(input: &mut impl Read, size: u64) -> io::Result<(WaveInfo, u16)> {

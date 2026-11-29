@@ -30,6 +30,19 @@ fn run() -> Result<(), Box<dyn Error>> {
             smash_media::capture_cli::run("smash-media", std::iter::once(action.into()).chain(args))
         }
         "convert" => convert(args),
+        "trim-wave" => {
+            let usage = "Use smash-media trim-wave INPUT.wav OUTPUT.wav START_FRAME END_FRAME";
+            let values: Vec<_> = args.collect();
+            let [input, output, start, end] = values.as_slice() else {
+                return Err(usage.into());
+            };
+            smash_media::convert::trim_wave(
+                input.as_ref(),
+                output.as_ref(),
+                start.to_str().ok_or(usage)?.parse()?,
+                end.to_str().ok_or(usage)?.parse()?,
+            )
+        }
         "ffmpeg" => run_backend(Backend::Ffmpeg, args),
         "ffprobe" => run_backend(Backend::Ffprobe, args),
         "info" => {
@@ -66,7 +79,9 @@ fn print_help() {
         "Smash Media {}\n\n  smash-media info INPUT.wav       Inspect a PCM or float WAV natively\n  smash-media ffmpeg ARGS...       Use the FFmpeg compatibility backend\n  smash-media ffprobe ARGS...      Use the FFprobe compatibility backend",
         env!("CARGO_PKG_VERSION")
     );
-    println!("\n  smash-media convert INPUT OUTPUT [--copy]   Convert to MP4/MKV/WebM/M4A/WAV\n");
+    println!(
+        "\n  smash-media convert INPUT OUTPUT [--copy]   Convert to MP4/MKV/WebM/M4A/WAV\n  smash-media convert INPUT.y4m OUTPUT.avi    Lossless Rust YUV video remux (also reads -)\n  smash-media trim-wave IN.wav OUT.wav START END   Lossless WAV trim by sample frames\n"
+    );
     smash_media::capture_cli::print_help("smash-media");
 }
 

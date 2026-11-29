@@ -1,4 +1,4 @@
-# Stream Smash 0.12.0
+# Stream Smash 0.13.0
 
 OBSを経由せず、ゲーム映像の録画と配信を行うオープンソースのWindowsアプリです。再構築版のエンジンはRust、Windowsの操作画面はWinForms、映像・音声の処理はFFmpegを使用します。
 
@@ -16,7 +16,7 @@ DirectShow・libx264対応の [FFmpeg](https://ffmpeg.org/download.html#build-wi
 
 ## 独立ツール Smash Media
 
-[Smash Media](tools/smash-media/README.md) は配信アプリを起動せずに使えるRust製CLIです。同梱の `smash-media.exe` から録画、RTMP(S)配信、動画・音声の変換、再エンコードなしのコンテナ変更ができます。Stream Smashも同じ録画・配信・切り抜き処理を使います。現在のエンコードと配信には引き続きFFmpegが必要で、既存の `STREAM_SMASH_FFMPEG` と `STREAM_SMASH_FFPROBE` の設定が優先されます。
+[Smash Media](tools/smash-media/README.md) は配信アプリを起動せずに使えるRust製CLIです。同梱の `smash-media.exe` では、YUV4MPEG2からAVIへの変換とWAVのサンプル単位の切り出しがFFmpegなしで動作します。DirectShow録画、RTMP(S)配信、MP4・MKV・WebMなどへのエンコードは互換バックエンドを使用します。Stream Smashも同じクレートの録画・配信・切り抜き処理を使います。
 
 ## 映像をプレビューする
 
