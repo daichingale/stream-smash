@@ -9,6 +9,7 @@ import time
 
 base = Path(__file__).resolve().parents[1]
 standalone = "--smash-media" in sys.argv
+gstreamer = "--gstreamer" in sys.argv
 binary = "smash-media" if standalone else "stream-smash"
 exe = base / "target" / "debug" / (f"{binary}.exe" if os.name == "nt" else binary)
 root = base / "target" / "verify-media" / str(time.time_ns())
@@ -106,10 +107,15 @@ try:
         str(exe), "stream" if standalone else "record", "--test-pattern", "--size", size, "--fps", fps,
         "--encoder", encoder, "--bitrate", bitrate,
         "--seconds", "15", *([] if standalone else ["--stream"]),
+        *(["--backend", "gstreamer"] if gstreamer else []),
         "--highlights", "10", "--output-dir", str(root),
         "--preview-image", str(root / "preview.jpg"),
         *overlay_args,
-    ], env={**os.environ, ("SMASH_MEDIA_RTMP_URL" if standalone else "STREAM_SMASH_RTMP_URL"): url},
+    ], env={**os.environ, ("SMASH_MEDIA_RTMP_URL" if standalone else "STREAM_SMASH_RTMP_URL"): url,
+            **({"SMASH_MEDIA_FFMPEG": str(root / "missing-ffmpeg"),
+                "STREAM_SMASH_FFMPEG": str(root / "missing-ffmpeg"),
+                "SMASH_MEDIA_FFPROBE": str(root / "missing-ffprobe"),
+                "STREAM_SMASH_FFPROBE": str(root / "missing-ffprobe")} if gstreamer else {})},
        stdout=sender_log, stderr=subprocess.STDOUT, stdin=subprocess.PIPE, text=True)
     wait_received(first, "before-drop.flv")
     preview_path = root / "preview.jpg"
@@ -123,11 +129,15 @@ try:
                 pass
             conn.close()
     stop(first)
-    sender.stdin.write("h\n")
-    sender.stdin.flush()
+    if not gstreamer:
+        sender.stdin.write("h\n")
+        sender.stdin.flush()
     time.sleep(1.5)
     second = receiver("after-drop.flv")
     wait_received(second, "after-drop.flv")
+    if gstreamer:
+        sender.stdin.write("h\n")
+        sender.stdin.flush()
     assert preview_path.stat().st_mtime_ns > preview_before, "Preview stopped refreshing"
     sender.wait(timeout=25)
     if overlay_args:

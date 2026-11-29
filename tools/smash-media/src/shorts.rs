@@ -36,7 +36,7 @@ pub fn export(sources: &[PathBuf], output: &Path) -> Result<()> {
             continue;
         }
         seen.push(file.clone());
-        per_source.push(select_candidates(&file)?);
+        per_source.push(select_candidates(&file, duration)?);
     }
     // Round-robin by input file, so a long recording cannot take every slot.
     let mut total = 0.0;
@@ -148,7 +148,10 @@ pub fn export(sources: &[PathBuf], output: &Path) -> Result<()> {
     Ok(())
 }
 
-fn select_candidates(file: &Path) -> Result<Vec<(PathBuf, f64, f64)>> {
+pub(crate) fn select_candidates(
+    file: &Path,
+    duration: impl Fn(&Path) -> Result<f64>,
+) -> Result<Vec<(PathBuf, f64, f64)>> {
     let mut candidates = Vec::new();
     let sheet = file.with_extension("markers.csv");
     if sheet.exists() {

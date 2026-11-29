@@ -2,15 +2,27 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 
 base = Path(__file__).resolve().parents[1]
 engine = base / "target" / "debug" / ("smash-media.exe" if os.name == "nt" else "smash-media")
+gstreamer = "--gstreamer" in sys.argv
+backend_environment = os.environ.copy()
+if gstreamer:
+    backend_environment.update({
+        "SMASH_MEDIA_BACKEND": "gstreamer",
+        "SMASH_MEDIA_FFMPEG": str(base / "absent-ffmpeg"),
+        "STREAM_SMASH_FFMPEG": str(base / "absent-ffmpeg"),
+        "SMASH_MEDIA_FFPROBE": str(base / "absent-ffprobe"),
+        "STREAM_SMASH_FFPROBE": str(base / "absent-ffprobe"),
+    })
 
 
 def media(*args, check=True):
-    return subprocess.run([engine, *args], check=check, stdin=subprocess.DEVNULL, timeout=30)
+    return subprocess.run([engine, *args], env=backend_environment, check=check,
+                          stdin=subprocess.DEVNULL, timeout=30)
 
 
 def streams(path):
@@ -27,13 +39,16 @@ with tempfile.TemporaryDirectory(prefix="smash media ") as directory:
           "--seconds", "2", "--output-dir", folder)
     source, = folder.glob("*.mkv")
     assert streams(source)["video"]["nb_read_frames"] == "60"
-    for extension, codecs in {
+    formats = {
         "mp4": {"video": "h264", "audio": "aac"},
         "mkv": {"video": "h264", "audio": "aac"},
         "webm": {"video": "vp9", "audio": "opus"},
         "m4a": {"audio": "aac"},
         "wav": {"audio": "pcm_s16le"},
-    }.items():
+    }
+    if gstreamer:
+        formats.update({"mp3": {"audio": "mp3"}, "flac": {"audio": "flac"}, "ogg": {"audio": "vorbis"}})
+    for extension, codecs in formats.items():
         destination = folder / f"変換 テスト.{extension}"
         media("convert", source, destination)
         tracks = streams(destination)
@@ -52,4 +67,4 @@ with tempfile.TemporaryDirectory(prefix="smash media ") as directory:
     assert media("convert", broken, failed, check=False).returncode != 0
     assert not failed.exists() and not list(folder.glob(".smash-media-*"))
 
-print("Standalone recording, five conversion formats, remux, and output protection verified.")
+print(f"Standalone recording, {len(formats)} conversion formats, remux, and output protection verified.")

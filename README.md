@@ -1,10 +1,10 @@
-# Stream Smash 0.13.0
+# Stream Smash 0.14.0
 
-OBSを経由せず、ゲーム映像の録画と配信を行うオープンソースのWindowsアプリです。再構築版のエンジンはRust、Windowsの操作画面はWinForms、映像・音声の処理はFFmpegを使用します。
+OBSを経由せず、ゲーム映像の録画と配信を行うオープンソースのWindowsアプリです。エンジンはRust、操作画面はWinFormsです。映像処理はGStreamerまたはFFmpegを選べます。
 
 ## Windowsで起動
 
-DirectShow・libx264対応の [FFmpeg](https://ffmpeg.org/download.html#build-windows) が必要です。FFmpegはPATHに入れるか、`STREAM_SMASH_FFMPEG` に絶対パスを指定してください。
+FFmpegを使わない場合は [GStreamerの公式Windowsランタイム](https://gstreamer.freedesktop.org/download/#windows) のMSVC x86-64版を入れて、画面の **映像処理 → GStreamer** を選びます。FFmpegを使う場合は、DirectShow・libx264対応の [FFmpeg](https://ffmpeg.org/download.html#build-windows) をPATHに入れるか、`STREAM_SMASH_FFMPEG` に絶対パスを指定してください。**自動** はFFmpegが起動できればFFmpegを選び、起動できなければGStreamerを選びます。
 
 [GitHubのソース一式をZIPで取得](https://github.com/daichingale/stream-smash/archive/refs/heads/main.zip) またはクローンし、ルートにある `StreamSmash.exe` を開きます。Windows x64用のビルド済みアプリと、同じフォルダに必要な録画エンジン `stream-smash.exe` が入っています。録画エンジンを直接使う場合は `stream-smash.exe --help` でコマンドを確認できます。
 
@@ -12,11 +12,12 @@ DirectShow・libx264対応の [FFmpeg](https://ffmpeg.org/download.html#build-wi
 
 - **テスト映像・音声** で録画を試せます。**キャプチャー機器** を選ぶと接続機器を検索し、映像機器・音声機器の候補を表示します。必要に応じて機器名を直接入力し、機器が対応する解像度とfpsを選んでください。
 - **配信 URL** を入力すると、MKV録画と配信が同時に始まります。空欄の場合は録画だけを行います。
+- **ファイルを変換** から入力を選び、保存ダイアログで MP4、MKV、WebM、M4A、WAV、MP3、FLAC、Ogg を選べます。
 - 録画中は経過時間、エンコード済みフレームと処理fps、間引き・重複、配信リトライ回数を表示します。受信状況は配信先の画面で確認してください。
 
 ## 独立ツール Smash Media
 
-[Smash Media](tools/smash-media/README.md) は配信アプリを起動せずに使えるRust製CLIです。同梱の `smash-media.exe` では、YUV4MPEG2からAVIへの変換とWAVのサンプル単位の切り出しがFFmpegなしで動作します。DirectShow録画、RTMP(S)配信、MP4・MKV・WebMなどへのエンコードは互換バックエンドを使用します。Stream Smashも同じクレートの録画・配信・切り抜き処理を使います。
+[Smash Media](tools/smash-media/README.md) は配信アプリを起動せずに使えるRust製CLIです。同梱の `smash-media.exe` はGStreamerを使ってFFmpegなしで録画、RTMP(S)配信、MP4・MKV・WebM・M4A・WAV・MP3・FLAC・Oggへのエンコードができます。非圧縮AVIへの変換とWAVの切り出しは純Rustで動作します。
 
 ## 映像をプレビューする
 
@@ -55,7 +56,7 @@ DirectShow・libx264対応の [FFmpeg](https://ffmpeg.org/download.html#build-wi
 
 ## CPU・メモリを確認する
 
-プレビューの下に、Stream Smash本体と、起動した録画エンジンやFFmpegを合計したCPU・メモリ使用量を毎秒表示します。CPUは全論理プロセッサーを合わせた負荷を100%とします。メモリは各プロセスのワーキングセットの合計です。共有領域が重複するため、アプリ専用メモリの厳密な値とは差が出ます。
+プレビューの下に、Stream Smash本体、録画エンジン、映像処理プロセスを合計したCPU・メモリ使用量を毎秒表示します。CPUは全論理プロセッサーを合わせた負荷を100%とします。メモリは各プロセスのワーキングセットの合計です。共有領域が重複するため、アプリ専用メモリの厳密な値とは差が出ます。
 
 ## 配信画質と負荷を調整する
 
@@ -75,7 +76,7 @@ DirectShow・libx264対応の [FFmpeg](https://ffmpeg.org/download.html#build-wi
 
 ### FFmpegを置き換えるための検証
 
-現行版の配信・録画・再接続はFFmpegを使います。互換性を比較する最初の範囲は、Windowsキャプチャー、H.264/AAC、MKV録画、RTMP/RTMPS配信、切断と復帰、プレビューと切り抜きです。移行時は入力と設定を揃え、出力のフレーム・音声時刻・ドロップ数、ピークメモリ、処理負荷、映像の劣化を個別に比較します。FFmpegの全形式・全フィルター・CLI互換については対応を宣言できる段階ではありません。
+GStreamerは独自のプラグインでH.264/AACの録画・配信を処理し、配信を再接続するときもローカル録画を継続します。互換性の範囲は対応する入力、コーデック、デバイスに限られます。映像処理の比較には出力フレーム数、音声時刻、ピークメモリ、処理時間を使います。
 
 Linuxで録画経路を比較するには、両方のバージョンで同じFFmpegを用意し、各ビルドを順に指定します。1080p60のH.264/AAC録画を生成し、映像の解像度とフレーム数、音声のデコードを確認して、経過時間、CPU時間、単一プロセスの最大RSSを表示します。
 
@@ -98,7 +99,7 @@ python3 tests/recording_performance.py target/release/stream-smash
 
 **録画停止後にショートを自動作成** をオンにして録画した場合は、停止後に今の録画から同じフォルダへ `*.short.mp4` を作ります。1回の録画に何試合か続けて入れるとまとめやすくなります。
 
-出力は最大54秒、720×1280・30fpsのMP4です。ゲーム画面の左右やHUDが残るよう、元映像全体を縦画面の中央に配置します。書き出しには `ffmpeg` と `ffprobe` が必要です。FFprobeの場所は `STREAM_SMASH_FFPROBE` で指定できます。GAME SETや撃墜の画像認識、SNSへの自動投稿は行いません。
+出力は最大54秒、720×1280・30fpsのMP4です。ゲーム画面の左右やHUDが残るよう、元映像全体を縦画面の中央に配置します。GStreamerを選んでいる場合はランタイムの Editing Services で書き出します。FFmpegを選んでいる場合は `ffmpeg` と `ffprobe` を使います。FFprobeの場所は `STREAM_SMASH_FFPROBE` で指定できます。
 
 ## コマンドライン
 
@@ -117,6 +118,6 @@ cargo run --locked -- short short.mp4 match-a.mkv match-b.mkv
 
 AMD AMFの1080p60・17 Mbps設定でも同じ切断テストを行い、15秒の録画に音声と900フレームが残ることを確認しました。別途、同じ設定の合成映像360フレームを3回ずつ非リアルタイムでエンコードしたところ、中央値のFFmpeg CPU時間はCPU（x264）24.97秒、AMD AMF 3.47秒でした。この計測はエンコード処理を対象とし、実配信全体のCPU使用率は未計測です。
 
-Python 3、FFmpeg、FFprobeを用意し、`cargo build --locked` の後に `python tests/highlights.py`、`python tests/audio_highlights.py`、`python tests/rtmp_reconnect.py` を実行すると、クリップ保存とローカル配信の切断・復旧を検証できます。
+Python 3と検証用のFFmpeg・FFprobeを用意し、`cargo build --workspace --locked` を実行します。GStreamerモードは `python tests/smash_media.py --gstreamer`、`python tests/rtmp_reconnect.py --smash-media --gstreamer --overlay`、`python tests/shorts.py --gstreamer` で変換、配信の切断と復帰、縦型ショートを検証できます。各テストはアプリからFFmpeg・FFprobeへの参照を無効にし、テスト側の受信・照合で使います。
 
 WindowsでAMD AMFの動作を検証しています。NVIDIA NVENC、Intel Quick Sync、AVerMedia実機の入力、YouTube本番配信、macOS・Linuxでの動作は未検証です。撃墜・試合終了の画像認識は未実装です。[旧バージョンから復元できたソース](https://github.com/daichingale/stream-smash/tree/recovery/rust-snapshots/recovered)

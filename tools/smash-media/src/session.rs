@@ -42,21 +42,7 @@ impl Camera {
                 command.args(["-re", "-i"]).arg(path.canonicalize()?);
             }
             Self::Network(url) => {
-                let (protocol, address) = url
-                    .split_once("://")
-                    .ok_or("Use http:// or rtsp:// for the camera")?;
-                let host = address.split('/').next().unwrap_or("");
-                let (ip, port) = host.rsplit_once(':').unwrap_or((host, ""));
-                let ip: Ipv4Addr = ip
-                    .parse()
-                    .map_err(|_| "Use the camera's local IPv4 address")?;
-                if !(ip.is_private() || ip.is_loopback())
-                    || url.chars().any(|c| c.is_whitespace() || c.is_control())
-                    || address.contains(['@', '#'])
-                    || (!port.is_empty() && port.parse::<u16>().ok().filter(|n| *n > 0).is_none())
-                {
-                    return Err("Use a private IPv4 camera URL without credentials".into());
-                }
+                let protocol = camera_protocol(url)?;
                 match protocol {
                     "http" => {
                         command.args(["-rw_timeout", "3000000", "-f", "mpjpeg"]);
@@ -78,6 +64,28 @@ impl Camera {
         }
         Ok(())
     }
+}
+
+pub(crate) fn camera_protocol(url: &str) -> Result<&str> {
+    let (protocol, address) = url
+        .split_once("://")
+        .ok_or("Use http:// or rtsp:// for the camera")?;
+    let host = address.split('/').next().unwrap_or("");
+    let (ip, port) = host.rsplit_once(':').unwrap_or((host, ""));
+    let ip: Ipv4Addr = ip
+        .parse()
+        .map_err(|_| "Use the camera's local IPv4 address")?;
+    if !(ip.is_private() || ip.is_loopback())
+        || url.chars().any(|c| c.is_whitespace() || c.is_control())
+        || address.contains(['@', '#'])
+        || (!port.is_empty() && port.parse::<u16>().ok().filter(|n| *n > 0).is_none())
+    {
+        return Err("Use a private IPv4 camera URL without credentials".into());
+    }
+    if !matches!(protocol, "http" | "rtsp") {
+        return Err("Use HTTP multipart JPEG or RTSP for the camera".into());
+    }
+    Ok(protocol)
 }
 
 #[derive(Clone, Copy)]
@@ -146,7 +154,7 @@ impl Default for Session {
 }
 
 impl Session {
-    pub fn run(self) -> Result<()> {
+    pub fn run(self, backend: Option<crate::MediaBackend>) -> Result<()> {
         let (width, height) = self.size;
         if !valid_size(self.size) {
             return Err("Use even dimensions between 2x2 and 3840x2160".into());
@@ -205,6 +213,9 @@ impl Session {
             path.exists() || !path.parent().is_some_and(|parent| parent.is_dir())
         }) {
             return Err("Preview image must be a new file in an existing directory".into());
+        }
+        if crate::MediaBackend::use_gstreamer(backend)? {
+            return crate::gst_capture::run(self);
         }
         if self.preview_only {
             if !has_preview {

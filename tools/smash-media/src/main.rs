@@ -1,4 +1,4 @@
-use std::{env, error::Error, ffi::OsString, fs::File, path::PathBuf, process::ExitCode};
+use std::{env, error::Error, fs::File, process::ExitCode};
 
 use smash_media::{Backend, inspect_wave};
 
@@ -20,7 +20,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some(action) => action.to_str().ok_or("Command name must be UTF-8")?,
     };
     match action {
-        "devices" | "record" | "stream" | "preview" | "short" => {
+        "backend" | "devices" | "record" | "stream" | "preview" | "short" => {
             let args = args
                 .map(|arg| {
                     arg.into_string()
@@ -29,7 +29,14 @@ fn run() -> Result<(), Box<dyn Error>> {
                 .collect::<Result<Vec<_>, _>>()?;
             smash_media::capture_cli::run("smash-media", std::iter::once(action.into()).chain(args))
         }
-        "convert" => convert(args),
+        "convert" => smash_media::convert::cli(args),
+        "inspect" => {
+            let input = args.next().ok_or("Use smash-media inspect INPUT")?;
+            if args.next().is_some() {
+                return Err("Use smash-media inspect INPUT".into());
+            }
+            smash_media::inspect(input.as_ref())
+        }
         "trim-wave" => {
             let usage = "Use smash-media trim-wave INPUT.wav OUTPUT.wav START_FRAME END_FRAME";
             let values: Vec<_> = args.collect();
@@ -80,21 +87,9 @@ fn print_help() {
         env!("CARGO_PKG_VERSION")
     );
     println!(
-        "\n  smash-media convert INPUT OUTPUT [--copy]   Convert to MP4/MKV/WebM/M4A/WAV\n  smash-media convert INPUT.y4m OUTPUT.avi    Lossless Rust YUV video remux (also reads -)\n  smash-media trim-wave IN.wav OUT.wav START END   Lossless WAV trim by sample frames\n"
+        "\n  smash-media inspect INPUT                  Show media tracks with GStreamer\n  smash-media convert INPUT OUTPUT [--copy]   Convert to MP4/MKV/WebM/M4A/WAV/MP3/FLAC/Ogg\n  smash-media convert INPUT.y4m OUTPUT.avi    Lossless Rust YUV video remux (also reads -)\n  smash-media trim-wave IN.wav OUT.wav START END   Lossless WAV trim by sample frames\n"
     );
     smash_media::capture_cli::print_help("smash-media");
-}
-
-fn convert(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
-    let usage = "Use smash-media convert INPUT OUTPUT [--copy]";
-    let input = PathBuf::from(args.next().ok_or(usage)?);
-    let output = PathBuf::from(args.next().ok_or(usage)?);
-    let copy_streams = match args.next() {
-        None => false,
-        Some(flag) if flag == "--copy" && args.next().is_none() => true,
-        _ => return Err(usage.into()),
-    };
-    smash_media::convert::run(&input, &output, copy_streams)
 }
 
 fn run_backend(

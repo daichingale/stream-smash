@@ -3,35 +3,42 @@ import csv
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 engine = root / "target" / "debug" / ("stream-smash.exe" if os.name == "nt" else "stream-smash")
+gstreamer = "--gstreamer" in sys.argv
+backend = os.environ.copy()
+if gstreamer:
+    backend.update({"SMASH_MEDIA_BACKEND": "gstreamer",
+                    "STREAM_SMASH_FFMPEG": str(root / "missing-ffmpeg"),
+                    "STREAM_SMASH_FFPROBE": str(root / "missing-ffprobe")})
 
 def run(*args):
-    result = subprocess.run(args, capture_output=True, timeout=40)
+    result = subprocess.run(args, env=backend, capture_output=True, timeout=40)
     assert result.returncode == 0, result.stderr.decode(errors="replace")
     return result.stdout
 
 def fixture(file, color, audio):
     sound = ["-f", "lavfi", "-i", "sine=frequency=450"] if audio else []
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:s=320x180:r=30",
-        *sound, "-t", "8", "-c:v", "libx264", "-threads", "2", str(file))
+        *sound, "-t", "8", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads", "2", str(file))
 
 with tempfile.TemporaryDirectory(prefix="stream smash shorts ") as directory:
     tmp = Path(directory)
     p = subprocess.Popen(
         [str(engine), "record", "--test-pattern", "--size", "320x180", "--fps", "30",
          "--seconds", "5", "--output-dir", str(tmp)],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        env=backend, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
     try:
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline and p.poll() is None:
             line = p.stdout.readline()
-            if " | frames " in line and not line.startswith("N/A"):
+            if line.startswith("Media time:") or (" | frames " in line and not line.startswith("N/A")):
                 break
         p.stdin.write("mark knockout\nmark match-end\nmark moment\n")
         p.stdin.flush()

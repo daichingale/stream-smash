@@ -4,23 +4,31 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 
 repo = Path(__file__).resolve().parents[1]
 engine = repo / "target" / "debug" / ("stream-smash.exe" if os.name == "nt" else "stream-smash")
+gstreamer = "--gstreamer" in sys.argv
+backend = os.environ.copy()
+if gstreamer:
+    backend.update({"SMASH_MEDIA_BACKEND": "gstreamer",
+                    "STREAM_SMASH_FFMPEG": str(repo / "missing-ffmpeg"),
+                    "STREAM_SMASH_FFPROBE": str(repo / "missing-ffprobe")})
 
 def run(*args):
-    result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+    result = subprocess.run(args, env=backend, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
     if result.returncode:
         raise AssertionError(result.stderr.decode(errors="replace"))
     return result.stdout
 
 def fixture(path, color, duration, tone=False):
     audio = ["-f", "lavfi", "-i", "sine=frequency=440"] if tone else []
+    encoders = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"] if gstreamer else ["-c:v", "ffv1"]
     run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:s=320x180:r=30",
-        *audio, "-t", duration, "-c:v", "ffv1", str(path))
+        *audio, "-t", duration, *encoders, str(path))
 
 def pixel(path, time, x, y):
     return run("ffmpeg", "-v", "error", "-ss", time, "-i", str(path), "-an", "-vf",
@@ -48,7 +56,7 @@ with tempfile.TemporaryDirectory(prefix="smash camera ") as folder:
     assert readings and set(readings) == {b"-60.0"}, log
     invalid = subprocess.run([str(engine), "record", "--test-pattern", "--camera-url",
                               "http://203.0.113.1/video"],
-                             stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+                             env=backend, stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
     assert invalid.returncode and b"private IPv4 camera URL" in invalid.stderr
 
     jpeg = run("ffmpeg", "-v", "error", "-i", str(camera), "-frames:v", "1", "-c:v", "mjpeg", "-f", "image2pipe", "-")

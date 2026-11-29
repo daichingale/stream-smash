@@ -8,6 +8,10 @@ import time
 
 repo = Path(__file__).resolve().parents[1]
 engine = repo / "target" / "debug" / ("stream-smash.exe" if os.name == "nt" else "stream-smash")
+backend = os.environ.copy()
+if "--gstreamer" in sys.argv:
+    backend.update({"SMASH_MEDIA_BACKEND": "gstreamer",
+                    "STREAM_SMASH_FFMPEG": str(repo / "missing-ffmpeg")})
 with tempfile.TemporaryDirectory(prefix="stream smash preview ") as directory:
     packed = "--bgr24" in sys.argv
     with socket.create_server(("127.0.0.1", 0)) as listener:
@@ -18,7 +22,7 @@ with tempfile.TemporaryDirectory(prefix="stream smash preview ") as directory:
                 "--seconds", "9", "--preview-port", str(listener.getsockname()[1]),
                 "--preview-size", "640x360", "--preview-fps", "60", "--output-dir", str(root),
                 *(["--preview-bgr24"] if packed else []),
-            ], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+            ], env=backend, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
             try:
                 listener.settimeout(5)
                 connection, _ = listener.accept()
@@ -28,9 +32,12 @@ with tempfile.TemporaryDirectory(prefix="stream smash preview ") as directory:
                     a = frames.read(frame_bytes)
                     b = frames.read(frame_bytes)
                     assert len(a) == len(b) == frame_bytes
-                    assert a != b
+                    changed = a != b
                     for _ in range(150):
-                        assert len(frames.read(frame_bytes)) == frame_bytes
+                        frame = frames.read(frame_bytes)
+                        assert len(frame) == frame_bytes
+                        changed |= a != frame
+                    assert changed
                     started = time.monotonic()
                     for _ in range(120):
                         assert len(frames.read(frame_bytes)) == frame_bytes

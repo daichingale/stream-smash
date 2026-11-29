@@ -1,6 +1,25 @@
-# Smash Media 0.3.0
+# Smash Media 0.4.0
 
-録画、RTMP(S)配信、ファイル変換を行うRust製CLIです。Windowsでは展開先でPowerShellを開き、同梱の `smash-media.exe` を使えます。DirectShow録画、RTMP(S)配信、下記以外の変換にはFFmpegが必要です。縦型ショートの書き出しにはFFprobeも必要です。
+録画、RTMP(S)配信、ファイル変換を行うRust製CLIです。Windowsでは展開先でPowerShellを開き、同梱の `smash-media.exe` を使えます。GStreamerとFFmpegのバックエンドを選べます。
+
+## GStreamerで録画・配信・エンコード
+
+Windows x64では [公式のGStreamer MSVC x86-64ランタイム](https://gstreamer.freedesktop.org/download/#windows) をインストールします。標準の場所は自動検出します。別の場所に入れた場合はGStreamerの `bin` をPATHに追加します。LinuxではGStreamerのツールとbase・good・bad・uglyの各プラグイン、`gst-discoverer-1.0` が必要です。対応形式は利用できるOSコーデックとプラグインに依存します。GStreamerモードはGStreamer本体・base・good・bad・ugly・Editing Servicesのプラグインを使います。WindowsのカメラやGPUは、機器とドライバーが対応するモードで使えます。
+
+```powershell
+$env:SMASH_MEDIA_BACKEND = 'gstreamer'
+.\smash-media.exe record --test-pattern --seconds 10 --output-dir ".\録画"
+.\smash-media.exe devices --names
+$env:SMASH_MEDIA_RTMP_URL = 'rtmps://配信先/配信キー'
+.\smash-media.exe stream --video-device "キャプチャー機器名" --audio-device default --output-dir ".\録画"
+Remove-Item Env:SMASH_MEDIA_RTMP_URL
+.\smash-media.exe convert "試合.mkv" "共有用.webm"
+.\smash-media.exe convert "試合.mkv" "音声.flac"
+```
+
+録画・配信・変換単位で選ぶには `--backend gstreamer` を指定します。`auto` はFFmpegを起動できればそちらを優先します。GStreamerの機器入力はWindows Media FoundationとWASAPIを使います。切断と再接続は専用の配信プロセスで処理し、ローカルのMKV録画を継続します。録画中のリプレイは再エンコードせずに保存し、保存時点で閉じた約2秒単位の断片を使います。
+
+`short OUTPUT.mp4 RECORDING.mkv ...` は、マーカーや保存済みの見せ場を使い、最大54秒、720×1280・30fpsの動画を作ります。GStreamerモードでは Editing Services（`ges-launch-1.0`）を使用します。
 
 ## FFmpeg不要の処理
 
@@ -40,6 +59,9 @@ Remove-Item Env:SMASH_MEDIA_RTMP_URL
 | WebM | VP9映像とOpus音声 |
 | M4A | AAC音声 |
 | WAV | 16-bit PCM音声 |
+| MP3 | MP3音声 |
+| FLAC | FLAC音声 |
+| Ogg | Vorbis音声 |
 
 `--copy` はMP4・MKV・WebM向けです。入力コーデックが出力先に対応している場合に、再エンコードせず最初の映像と音声を移します。変換は同名の既存ファイルを保護します。
 

@@ -23,6 +23,7 @@ sealed class StreamSmashWindow : Form
     readonly ComboBox captureResolution = new ComboBox();
     readonly ComboBox videoPreset = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
     readonly ComboBox encoderChoice = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+    readonly ComboBox backendChoice = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
     readonly NumericUpDown bitrate = new NumericUpDown { Minimum = 500, Maximum = 100000, Increment = 500, Value = 12000, ThousandsSeparator = true };
     readonly ComboBox buffer = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
     readonly NumericUpDown fps = new NumericUpDown { Minimum = 1, Maximum = 120, Value = 60 };
@@ -37,6 +38,7 @@ sealed class StreamSmashWindow : Form
     readonly Button save = new Button { Text = "見せ場を保存（F8）", AutoSize = true };
     readonly Button markers = new Button { Text = "試合マーカー", AutoSize = true };
     readonly Button makeShort = new Button { Text = "ショート動画を作る", AutoSize = true };
+    readonly Button convertFile = new Button { Text = "ファイルを変換", AutoSize = true };
     readonly CheckBox autoShort = new CheckBox { Text = "録画停止後にショートを自動作成", AutoSize = true };
     readonly ContextMenuStrip markerMenu = new ContextMenuStrip();
     readonly Button openClip = new Button { Text = "最新クリップを開く", AutoSize = true, Enabled = false };
@@ -70,7 +72,7 @@ sealed class StreamSmashWindow : Form
     bool recording, previewing, recordAfterPreview, stopping, closing, highlightPending, hasScanned;
     string latestClip;
     string currentRecording;
-    bool exporting;
+    bool exporting, converting;
     readonly ConcurrentQueue<string> mobileActions = new ConcurrentQueue<string>();
     readonly JavaScriptSerializer json = new JavaScriptSerializer();
     volatile string mobileSnapshot = "{}";
@@ -78,6 +80,7 @@ sealed class StreamSmashWindow : Form
     MobileRemote mobile;
     MobilePairing pairing;
     bool recordWithoutStreaming;
+    static readonly string[] Backends = { "auto", "ffmpeg", "gstreamer" };
 
     [STAThread]
     static void Main()
@@ -96,10 +99,10 @@ sealed class StreamSmashWindow : Form
         Font = new Font("Segoe UI", 10);
         BackColor = StudioColors.Background;
         KeyPreview = true;
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 18 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 19 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 195));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int row = 0; row < 17; row++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        for (int row = 0; row < 18; row++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var columns = new SplitContainer { Dock = DockStyle.Fill, Size = ClientSize, SplitterDistance = 510, SplitterWidth = 8 };
         columns.Panel1MinSize = 460;
@@ -145,6 +148,8 @@ sealed class StreamSmashWindow : Form
         videoPreset.SelectedIndex = 1;
         encoderChoice.Items.AddRange(new object[] { "自動（GPU 優先）", "CPU（x264）", "AMD（AMF）", "NVIDIA（NVENC）", "Intel（Quick Sync）" });
         encoderChoice.SelectedIndex = 0;
+        backendChoice.Items.AddRange(new object[] { "自動", "FFmpeg", "GStreamer" });
+        backendChoice.SelectedIndex = 0;
         buffer.Items.AddRange(new object[] { "オフ", "10 秒", "30 秒", "60 秒" });
         buffer.SelectedIndex = 2;
         var inputs = new Panel { Height = source.PreferredHeight };
@@ -160,15 +165,16 @@ sealed class StreamSmashWindow : Form
         AddField(layout, 6, "フレームレート", fps);
         AddField(layout, 7, "映像ビットレート（kbps）", bitrate);
         AddField(layout, 8, "エンコーダー", encoderChoice);
-        AddField(layout, 9, "録画先", folder);
-        AddField(layout, 10, "配信 URL（任意）", rtmp);
-        AddField(layout, 11, "見せ場の長さ", buffer);
-        AddWide(layout, 12, Actions(devices, browse, chooseFolder, audioPeaks, livePreview, autoShort));
-        AddWide(layout, 13, Actions(previewButton, start, stop, save, openClip, markers, makeShort));
-        AddWide(layout, 14, status);
-        AddWide(layout, 15, encoderStatus);
-        AddWide(layout, 16, clipStatus);
-        AddWide(layout, 17, activity);
+        AddField(layout, 9, "映像処理", backendChoice);
+        AddField(layout, 10, "録画先", folder);
+        AddField(layout, 11, "配信 URL（任意）", rtmp);
+        AddField(layout, 12, "見せ場の長さ", buffer);
+        AddWide(layout, 13, Actions(devices, browse, chooseFolder, audioPeaks, livePreview, autoShort));
+        AddWide(layout, 14, Actions(previewButton, start, stop, save, openClip, markers, makeShort, convertFile));
+        AddWide(layout, 15, status);
+        AddWide(layout, 16, encoderStatus);
+        AddWide(layout, 17, clipStatus);
+        AddWide(layout, 18, activity);
         mode.SelectedIndexChanged += (sender, args) => {
             UpdateControls();
             if (mode.SelectedIndex == 1 && !hasScanned && engine == null) ScanDevices();
@@ -207,6 +213,7 @@ sealed class StreamSmashWindow : Form
         markerMenu.Items.Add("試合終了（F11）", null, (sender, args) => SaveMarker("match-end"));
         markers.Click += (sender, args) => markerMenu.Show(markers, new Point(0, markers.Height));
         makeShort.Click += (sender, args) => ExportShort();
+        convertFile.Click += (sender, args) => ConvertFile();
         openClip.Click += (sender, args) => {
             if (!File.Exists(latestClip)) { clipStatus.Text = "クリップが見つかりません。"; return; }
             try { Process.Start(new ProcessStartInfo(latestClip) { UseShellExecute = true }); }
@@ -220,7 +227,7 @@ sealed class StreamSmashWindow : Form
         FormClosing += (sender, args) => {
             if (exporting) {
                 args.Cancel = true;
-                status.Text = "ショート動画を書き出しています…";
+                status.Text = converting ? "ファイルを変換しています…" : "ショート動画を書き出しています…";
                 return;
             }
             if (engine == null || !(recording || previewing) || engine.HasExited) return;
@@ -235,6 +242,12 @@ sealed class StreamSmashWindow : Form
         title.ForeColor = StudioColors.Accent;
         StudioColors.Primary(start);
         RestoreSettings();
+        RefreshBackend();
+        backendChoice.SelectedIndexChanged += (sender, args) => {
+            RefreshBackend();
+            hasScanned = false;
+            if (mode.SelectedIndex == 1 && engine == null) ScanDevices();
+        };
         UpdateControls();
         timer.Start();
         resourceTimer.Tick += (sender, args) => { UpdateUsage(); PublishMobile(); };
@@ -276,7 +289,7 @@ sealed class StreamSmashWindow : Form
         return new Dictionary<string, Control> {
             { "mode", mode }, { "video", source }, { "audio", audio }, { "media", mediaFile },
             { "capture", captureResolution }, { "preset", videoPreset }, { "resolution", resolution },
-            { "fps", fps }, { "bitrate", bitrate }, { "encoder", encoderChoice }, { "folder", folder },
+            { "fps", fps }, { "bitrate", bitrate }, { "encoder", encoderChoice }, { "backend", backendChoice }, { "folder", folder },
             { "clip", buffer }, { "audioPeaks", audioPeaks }, { "livePreview", livePreview },
             { "overlay", overlay }, { "opacity", opacity }, { "volume", volume }, { "autoShort", autoShort }
         };
@@ -290,7 +303,7 @@ sealed class StreamSmashWindow : Form
             var values = json.Deserialize<Dictionary<string, string>>(File.ReadAllText(path));
             if (values == null) return;
             var fields = SettingsFields();
-            foreach (string key in new[] { "preset", "mode" }.Concat(fields.Keys.Where(key => key != "preset" && key != "mode"))) {
+            foreach (string key in new[] { "preset", "backend", "mode" }.Concat(fields.Keys.Where(key => key != "preset" && key != "backend" && key != "mode"))) {
                 string value;
                 if (!values.TryGetValue(key, out value) || value == null) continue;
                 Control field = fields[key];
@@ -466,6 +479,24 @@ sealed class StreamSmashWindow : Form
         return panel;
     }
 
+    void ConvertFile()
+    {
+        using (var input = new OpenFileDialog { Title = "変換元を選ぶ" })
+        using (var output = new SaveFileDialog {
+            Title = "変換先を選ぶ", OverwritePrompt = false, AddExtension = true, DefaultExt = "mp4",
+            Filter = "MP4 (*.mp4)|*.mp4|MKV (*.mkv)|*.mkv|WebM (*.webm)|*.webm|M4A (*.m4a)|*.m4a|WAV (*.wav)|*.wav|MP3 (*.mp3)|*.mp3|FLAC (*.flac)|*.flac|Ogg (*.ogg)|*.ogg"
+        }) {
+            if (input.ShowDialog(this) != DialogResult.OK) return;
+            output.FileName = Path.GetFileNameWithoutExtension(input.FileName) + "-converted";
+            if (output.ShowDialog(this) != DialogResult.OK) return;
+            if (File.Exists(output.FileName)) {
+                status.Text = "変換先には新しいファイル名を指定してください。";
+                return;
+            }
+            Launch(new[] { "convert", input.FileName, output.FileName }, false, "", conversion: true);
+        }
+    }
+
     void ScanDevices()
     {
         hasScanned = true;
@@ -474,10 +505,31 @@ sealed class StreamSmashWindow : Form
         Launch(new[] { "devices", "--names" }, false, "");
     }
 
+    void RefreshBackend()
+    {
+        string backend = Backends[backendChoice.SelectedIndex];
+        bool usingGstreamer = backend == "gstreamer";
+        if (backend == "auto") {
+            try {
+                var info = new ProcessStartInfo(Engine, "backend") {
+                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                using (var probe = Process.Start(info)) {
+                    if (probe.WaitForExit(2500)) usingGstreamer = probe.StandardOutput.ReadToEnd().Trim() == "gstreamer";
+                    else probe.Kill();
+                }
+            } catch (System.ComponentModel.Win32Exception) { }
+            catch (InvalidOperationException) { }
+        }
+        encoderStatus.Text = usingGstreamer ? "映像処理  GStreamer" : "映像処理  FFmpeg";
+        UpdateControls();
+    }
+
     void UpdateControls()
     {
         bool idle = engine == null;
-        foreach (var control in new Control[] { mode, videoPreset, resolution, fps, bitrate, encoderChoice, folder, rtmp, buffer, chooseFolder, previewButton, livePreview }) control.Enabled = idle;
+        foreach (var control in new Control[] { mode, videoPreset, resolution, fps, bitrate, encoderChoice, backendChoice, folder, rtmp, chooseFolder, previewButton, livePreview }) control.Enabled = idle;
         start.Enabled = idle || (previewing && !stopping);
         source.Visible = mode.SelectedIndex != 2;
         mediaFile.Visible = mode.SelectedIndex == 2;
@@ -488,12 +540,14 @@ sealed class StreamSmashWindow : Form
         devices.Enabled = idle && mode.SelectedIndex == 1;
         browse.Enabled = idle && mode.SelectedIndex == 2;
         stop.Enabled = !idle && (recording || previewing) && !stopping;
+        buffer.Enabled = idle;
         save.Enabled = stop.Enabled && recording && buffer.SelectedIndex > 0 && !highlightPending;
-        audioPeaks.Enabled = idle && buffer.SelectedIndex > 0;
+        audioPeaks.Enabled = buffer.Enabled && buffer.SelectedIndex > 0;
         chooseOverlay.Enabled = idle;
         cameraUrl.Enabled = idle;
         markers.Enabled = recording && !idle && !stopping;
         makeShort.Enabled = idle;
+        convertFile.Enabled = idle;
         autoShort.Enabled = idle;
         volume.Enabled = idle;
         clearOverlay.Enabled = opacity.Enabled = idle && overlay.Text.Length > 0;
@@ -558,7 +612,7 @@ sealed class StreamSmashWindow : Form
         return "\"" + Regex.Replace(escaped, @"(\\+)$", "$1$1") + "\"";
     }
 
-    void Launch(IEnumerable<string> args, bool record, string destination, bool onlyPreview = false, bool shortExport = false)
+    void Launch(IEnumerable<string> args, bool record, string destination, bool onlyPreview = false, bool shortExport = false, bool conversion = false)
     {
         var info = new ProcessStartInfo {
             FileName = Engine, Arguments = string.Join(" ", args.Select(Quote)), UseShellExecute = false,
@@ -566,7 +620,11 @@ sealed class StreamSmashWindow : Form
             RedirectStandardInput = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
         };
         if (destination.Length > 0) info.EnvironmentVariables["STREAM_SMASH_RTMP_URL"] = destination;
-        else info.EnvironmentVariables.Remove("STREAM_SMASH_RTMP_URL");
+        else {
+            info.EnvironmentVariables.Remove("STREAM_SMASH_RTMP_URL");
+            info.EnvironmentVariables.Remove("SMASH_MEDIA_RTMP_URL");
+        }
+        if (backendChoice.SelectedIndex > 0) info.EnvironmentVariables["SMASH_MEDIA_BACKEND"] = Backends[backendChoice.SelectedIndex];
         var child = new Process { StartInfo = info };
         child.OutputDataReceived += ReceiveLine;
         child.ErrorDataReceived += ReceiveLine;
@@ -582,11 +640,12 @@ sealed class StreamSmashWindow : Form
         engine = child;
         recording = record;
         if (record) currentRecording = null;
-        exporting = shortExport;
+        exporting = shortExport || conversion;
+        converting = conversion;
         previewing = onlyPreview;
         stopping = false;
         highlightPending = false;
-        status.Text = record ? "録画を開始しています…" : onlyPreview ? "プレビュー中" : shortExport ? "ショート動画を書き出しています…" : "接続機器を検索しています…";
+        status.Text = record ? "録画を開始しています…" : onlyPreview ? "プレビュー中" : conversion ? "ファイルを変換しています…" : shortExport ? "ショート動画を書き出しています…" : "接続機器を検索しています…";
         UpdateControls();
         child.BeginOutputReadLine();
         child.BeginErrorReadLine();
@@ -680,6 +739,11 @@ sealed class StreamSmashWindow : Form
             }
             if (line.StartsWith("Encoder: ", StringComparison.Ordinal))
                 encoderStatus.Text = "使用中のエンコーダー　" + line.Substring("Encoder: ".Length);
+            if (line.StartsWith("Media time: ", StringComparison.Ordinal)) {
+                if (!stopping && recording)
+                    status.Text = line.Substring("Media time: ".Length) + "  ｜  録画中";
+                continue;
+            }
             var progress = Progress.Match(line);
             if (progress.Success) {
                 if (!stopping) {
@@ -698,11 +762,12 @@ sealed class StreamSmashWindow : Form
         bool beginRecording = recordAfterPreview && !closing;
         bool beginShort = recording && !closing && engine.ExitCode == 0 && autoShort.Checked && currentRecording != null;
         status.Text = engine.ExitCode == 0
-            ? (exporting ? "ショート動画を保存しました" : recording ? "録画を保存しました" : previewing ? "プレビューを停止しました" : string.Format("映像機器 {0} 台・音声機器 {1} 台", source.Items.Count, audio.Items.Count))
+            ? (converting ? "変換したファイルを保存しました" : exporting ? "ショート動画を保存しました" : recording ? "録画を保存しました" : previewing ? "プレビューを停止しました" : string.Format("映像機器 {0} 台・音声機器 {1} 台", source.Items.Count, audio.Items.Count))
             : "処理に失敗しました。詳細はログを確認してください。";
         engine.Dispose();
         engine = null;
         exporting = false;
+        converting = false;
         audioLevel.Value = 0;
         previewing = false;
         recordAfterPreview = false;

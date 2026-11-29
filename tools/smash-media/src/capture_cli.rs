@@ -8,20 +8,49 @@ use crate::{
 pub fn run(program: &str, mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
     match args.next().as_deref() {
         None | Some("--help" | "-h") => print_help(program),
-        Some("devices") => {
-            let names_only = match args.next().as_deref() {
-                None => false,
-                Some("--names") if args.next().is_none() => true,
-                _ => return Err("Use devices or devices --names".into()),
-            };
-            session::list_devices(names_only)?;
+        Some("backend") if args.next().is_none() => {
+            println!(
+                "{}",
+                if crate::MediaBackend::use_gstreamer(None)? {
+                    "gstreamer"
+                } else {
+                    "ffmpeg"
+                }
+            );
         }
+        Some("devices") => {
+            let mut names_only = false;
+            let mut backend = None;
+            while let Some(flag) = args.next() {
+                match flag.as_str() {
+                    "--names" => names_only = true,
+                    "--backend" => {
+                        backend = Some(args.next().ok_or("--backend requires a value")?.parse()?)
+                    }
+                    _ => {
+                        return Err(
+                            "Use devices [--names] [--backend auto|ffmpeg|gstreamer]".into()
+                        );
+                    }
+                }
+            }
+            if crate::MediaBackend::use_gstreamer(backend)? {
+                crate::gst::list_devices(names_only)?;
+            } else {
+                session::list_devices(names_only)?;
+            }
+        }
+        Some("convert") => crate::convert::cli(args.map(Into::into))?,
         Some("short") => {
             let output = args
                 .next()
                 .ok_or("Use short OUTPUT.mp4 RECORDING.mkv ...")?;
             let sources = args.map(PathBuf::from).collect::<Vec<_>>();
-            shorts::export(&sources, &PathBuf::from(output))?;
+            if crate::MediaBackend::use_gstreamer(None)? {
+                crate::gst_shorts::export(&sources, &PathBuf::from(output))?;
+            } else {
+                shorts::export(&sources, &PathBuf::from(output))?;
+            }
         }
         Some(action @ ("record" | "stream" | "preview")) => {
             let mut session = Session {
@@ -31,12 +60,17 @@ pub fn run(program: &str, mut args: impl Iterator<Item = String>) -> Result<(), 
             };
             let mut input = None;
             let mut audio = None;
+            let mut backend = None;
             while let Some(flag) = args.next() {
                 let mut value = || {
                     args.next()
                         .ok_or_else(|| format!("{flag} requires a value"))
                 };
                 let selected = match flag.as_str() {
+                    "--backend" => {
+                        backend = Some(value()?.parse()?);
+                        None
+                    }
                     "--test-pattern" => Some(Input::TestPattern),
                     "--video-device" => Some(Input::DirectShow(value()?, None)),
                     "--input" => Some(Input::File(PathBuf::from(value()?))),
@@ -162,7 +196,7 @@ pub fn run(program: &str, mut args: impl Iterator<Item = String>) -> Result<(), 
                 (None, _) => return Err("Choose --video-device, --input, or --test-pattern".into()),
                 _ => return Err("--audio-device requires --video-device".into()),
             };
-            session.run()?;
+            session.run(backend)?;
         }
         _ => return Err(format!("Unknown command. See {program} --help.").into()),
     }
@@ -183,6 +217,7 @@ pub fn print_help(program: &str) {
          record --input FILE            Record a media file at playback speed\n\n\
          stream --video-device NAME     Stream RTMP(S) and record a local MKV\n\
          preview --test-pattern --preview-image PATH   Preview without recording\n\
+         convert INPUT OUTPUT [--copy]   Convert a video or audio file\n\
          short OUTPUT.mp4 RECORDING.mkv ...   Compile markers and audio highlights\n\
          Add --preview-image PATH to record for a live JPEG preview.\n\n\
          While recording, enter mark moment / mark knockout / mark match-end to write a CSV marker.\n\n\
@@ -196,6 +231,7 @@ pub fn print_help(program: &str) {
                   --seconds N, --output-dir PATH, --stream, --highlights 10|30|60\n\
          --capture-size WIDTHxHEIGHT|auto (DirectShow only)\n\
          --encoder auto|cpu|amd|nvidia|intel, --quality fast|balanced|detail, --bitrate KBPS\n\
+         --backend auto|ffmpeg|gstreamer chooses the recording and streaming backend.\n\
          Set SMASH_MEDIA_RTMP_URL or STREAM_SMASH_RTMP_URL to use RTMP(S).\n\
          With highlights enabled, press h then Enter to save recent footage.\n\
          --audio-peaks also saves highlights when the audio suddenly gets louder.\n\

@@ -1,6 +1,11 @@
 mod avi;
 pub mod capture_cli;
 pub mod convert;
+mod gst;
+mod gst_capture;
+mod gst_convert;
+mod gst_highlight;
+mod gst_shorts;
 mod highlight;
 mod markers;
 mod session;
@@ -9,6 +14,7 @@ mod stream;
 mod video;
 mod wav;
 
+pub use gst::{MediaBackend, inspect};
 pub use wav::{WaveFormat, WaveInfo, inspect_wave};
 
 use std::{env, process::Command};

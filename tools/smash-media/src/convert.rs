@@ -1,5 +1,6 @@
 use std::{
     error::Error,
+    ffi::OsString,
     fs::{self, File, OpenOptions},
     io::{self, ErrorKind},
     path::{Path, PathBuf},
@@ -22,7 +23,35 @@ pub fn trim_wave(input: &Path, output: &Path, start: u64, end: u64) -> Result<()
     })
 }
 
-pub fn run(input: &Path, output: &Path, copy_streams: bool) -> Result<(), Box<dyn Error>> {
+pub fn cli(mut args: impl Iterator<Item = OsString>) -> Result<(), Box<dyn Error>> {
+    let usage = "Use smash-media convert INPUT OUTPUT [--copy] [--backend auto|ffmpeg|gstreamer]";
+    let input = PathBuf::from(args.next().ok_or(usage)?);
+    let output = PathBuf::from(args.next().ok_or(usage)?);
+    let mut copy_streams = false;
+    let mut backend = None;
+    while let Some(flag) = args.next() {
+        match flag.to_str() {
+            Some("--copy") => copy_streams = true,
+            Some("--backend") => {
+                backend = Some(
+                    args.next()
+                        .and_then(|arg| arg.into_string().ok())
+                        .ok_or(usage)?
+                        .parse()?,
+                )
+            }
+            _ => return Err(usage.into()),
+        }
+    }
+    run(&input, &output, copy_streams, backend)
+}
+
+pub fn run(
+    input: &Path,
+    output: &Path,
+    copy_streams: bool,
+    backend: Option<crate::MediaBackend>,
+) -> Result<(), Box<dyn Error>> {
     if output
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("avi"))
@@ -40,7 +69,7 @@ pub fn run(input: &Path, output: &Path, copy_streams: bool) -> Result<(), Box<dy
             }
         });
     }
-    let input = input.canonicalize()?;
+    let input = std::path::absolute(input)?;
     if !input.is_file() {
         return Err("Conversion requires a local input file".into());
     }
@@ -51,15 +80,23 @@ pub fn run(input: &Path, output: &Path, copy_streams: bool) -> Result<(), Box<dy
     let extension = output
         .extension()
         .and_then(|ext| ext.to_str())
-        .ok_or("Use an MP4, MKV, WebM, M4A, or WAV output file")?
+        .ok_or("Use an MP4, MKV, WebM, M4A, WAV, MP3, FLAC, or Ogg output file")?
         .to_ascii_lowercase();
+    if crate::MediaBackend::use_gstreamer(backend)? {
+        return write_new(&output, &extension, |temporary| {
+            crate::gst_convert::run(&input, temporary, copy_streams)
+        });
+    }
     let (container, video, audio): (_, &[&str], &[&str]) = match extension.as_str() {
         "mp4" => ("mp4", &["libx264", "veryfast"], &["aac", "160k"]),
         "mkv" => ("matroska", &["libx264", "veryfast"], &["aac", "160k"]),
         "webm" => ("webm", &["libvpx-vp9", "realtime"], &["libopus", "128k"]),
         "m4a" => ("ipod", &[], &["aac", "160k"]),
         "wav" => ("wav", &[], &["pcm_s16le"]),
-        _ => return Err("Use an MP4, MKV, WebM, M4A, or WAV output file".into()),
+        "mp3" => ("mp3", &[], &["libmp3lame", "192k"]),
+        "flac" => ("flac", &[], &["flac"]),
+        "ogg" | "oga" => ("ogg", &[], &["libvorbis", "160k"]),
+        _ => return Err("Use an MP4, MKV, WebM, M4A, WAV, MP3, FLAC, or Ogg output file".into()),
     };
     let mut command = ffmpeg();
     command
