@@ -1,4 +1,4 @@
-# Smash Media 0.4.0
+# Smash Media 0.5.0
 
 録画、RTMP(S)配信、ファイル変換を行うRust製CLIです。Windowsでは展開先でPowerShellを開き、同梱の `smash-media.exe` を使えます。GStreamerとFFmpegのバックエンドを選べます。
 

@@ -420,7 +420,7 @@ impl Pipeline {
                     self.add("! capsfilter");
                     self.property("caps", &format!("video/x-raw,width={width},height={height},framerate={fps}/1;image/jpeg,width={width},height={height},framerate={fps}/1"));
                 }
-                self.add("! decodebin caps=video/x-raw ! queue ! identity name=video");
+                self.add("! decodebin caps=video/x-raw ! queue max-size-buffers=4 max-size-bytes=10485760 max-size-time=150000000 leaky=downstream ! identity name=video");
                 if with_audio && let Some(device) = device {
                     self.add("wasapi2src");
                     if device != "default" {
@@ -442,11 +442,20 @@ impl Pipeline {
             Quality::Balanced => "4-tap",
             Quality::Detail => "lanczos",
         };
+        let adjust_rate = !matches!(session.input, Input::TestPattern);
+        self.add("video.");
+        if adjust_rate {
+            // Discard surplus source frames before paying for scaling or color conversion.
+            self.add(format!("! videorate drop-only=true max-rate={fps}"));
+        }
         self.add(format!(
-            "video. ! videoconvertscale add-borders=true method={method}"
+            "! videoconvertscale add-borders=true method={method}"
         ));
-        if !matches!(session.input, Input::TestPattern) {
-            self.add("! videorate");
+        if adjust_rate {
+            // Fill brief holes without catching up a long stall. Allow one output
+            // interval to finish the duration of the last source frame.
+            let interval = 1_000_000_000_u64.div_ceil(u64::from(fps));
+            self.add(format!("! videorate skip-to-first=true max-duplication-time=250000000 max-closing-segment-duplication-duration={interval}"));
         }
         self.add(format!("! video/x-raw,format=I420,width={width},height={height},framerate={fps}/1,pixel-aspect-ratio=1/1"));
         if let Some(overlay) = &session.overlay {
@@ -517,7 +526,7 @@ impl Pipeline {
         } else {
             "bilinear"
         };
-        self.add(format!("program. ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! videoconvertscale add-borders=true method={scaler} ! videorate drop-only=true ! video/x-raw,width={width},height={height},framerate={fps}/1,pixel-aspect-ratio=1/1"));
+        self.add(format!("program. ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! videorate drop-only=true max-rate={fps} ! videoconvertscale add-borders=true method={scaler} ! video/x-raw,width={width},height={height},framerate={fps}/1,pixel-aspect-ratio=1/1"));
         match preview {
             Preview::Raw { pixel_bytes, .. } => {
                 let format = if *pixel_bytes == 3 { "BGR" } else { "BGRA" };
@@ -542,7 +551,9 @@ impl Pipeline {
     ) -> Result<&'static str> {
         let (encoder, configuration) = resolve_encoder(session)?;
         self.add("program. ! queue max-size-buffers=2 max-size-bytes=0 max-size-time=0 leaky=downstream ! identity name=smash-clock silent=false ! fakesink sync=false async=false");
-        self.add("program. ! queue");
+        self.add(
+            "program. ! queue max-size-buffers=4 max-size-bytes=10485760 max-size-time=150000000",
+        );
         if encoder != "x264enc" {
             self.add("! videoconvert ! video/x-raw,format=NV12");
         }
@@ -581,10 +592,10 @@ impl Pipeline {
 fn resolve_encoder(session: &Session) -> Result<(&'static str, String)> {
     let bitrate = session.bitrate;
     let keyframe = session.fps.saturating_mul(2);
-    let (preset, threads, refine, amd_preset) = match session.quality {
-        Quality::Fast => ("superfast", 4, "", "speed"),
-        Quality::Balanced => ("veryfast", 6, "", "balanced"),
-        Quality::Detail => ("fast", 8, ":aq-mode=3:aq-strength=1.1", "quality"),
+    let (preset, threads, lookahead, vbv, refine, amd_preset) = match session.quality {
+        Quality::Fast => ("superfast", 4, 0, 600, "", "speed"),
+        Quality::Balanced => ("veryfast", 6, 0, 1_000, "", "balanced"),
+        Quality::Detail => ("fast", 8, 6, 1_000, ":aq-mode=3:aq-strength=1.1", "quality"),
     };
     let config = |encoder| match encoder {
         Encoder::Nvidia => (
@@ -606,7 +617,7 @@ fn resolve_encoder(session: &Session) -> Result<(&'static str, String)> {
         _ => (
             "x264enc",
             format!(
-                "bitrate={bitrate} key-int-max={keyframe} speed-preset={preset} threads={threads} tune=zerolatency option-string=scenecut=0{refine}"
+                "bitrate={bitrate} key-int-max={keyframe} speed-preset={preset} threads={threads} tune=zerolatency rc-lookahead={lookahead} vbv-buf-capacity={vbv} option-string=scenecut=0{refine}"
             ),
         ),
     };

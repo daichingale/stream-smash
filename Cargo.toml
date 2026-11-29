@@ -4,14 +4,14 @@ resolver = "3"
 
 [package]
 name = "stream-smash"
-version = "0.14.0"
+version = "0.15.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
 description = "Independent game capture, recording, and streaming"
 
 [dependencies]
-smash-media = { path = "tools/smash-media", version = "0.4.0" }
+smash-media = { path = "tools/smash-media", version = "0.5.0" }
 
 [profile.release]
 codegen-units = 1

@@ -140,11 +140,11 @@ sealed class StreamSmashWindow : Form
         mode.Items.AddRange(new object[] { "テスト映像・音声", "キャプチャー機器", "動画ファイル" });
         mode.SelectedIndex = 0;
         source.MaxDropDownItems = audio.MaxDropDownItems = 14;
-        resolution.Items.AddRange(new object[] { "1280x720", "1920x1080", "2560x1440", "3840x2160" });
+        resolution.Items.AddRange(new object[] { "1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160" });
         resolution.Text = "1920x1080";
         captureResolution.Items.AddRange(new object[] { "出力と同じ", "機器の既定", "1280x720", "1920x1080", "2560x1440", "3840x2160" });
         captureResolution.SelectedIndex = 0;
-        videoPreset.Items.AddRange(new object[] { "軽量 720p60", "標準 1080p60", "高画質 1080p60", "高解像度 1440p60", "軽量 1080p60" });
+        videoPreset.Items.AddRange(new object[] { "軽量 720p60", "標準 1080p60", "高画質 1080p60", "高解像度 1440p60", "軽量 1080p60", "配信 900p60", "省負荷 1080p30" });
         videoPreset.SelectedIndex = 1;
         encoderChoice.Items.AddRange(new object[] { "自動（GPU 優先）", "CPU（x264）", "AMD（AMF）", "NVIDIA（NVENC）", "Intel（Quick Sync）" });
         encoderChoice.SelectedIndex = 0;
@@ -181,11 +181,13 @@ sealed class StreamSmashWindow : Form
         };
         rtmp.TextChanged += (sender, args) => start.Text = string.IsNullOrWhiteSpace(rtmp.Text) ? "録画開始" : "録画と配信を開始";
         videoPreset.SelectedIndexChanged += (sender, args) => {
-            string[] sizes = { "1280x720", "1920x1080", "1920x1080", "2560x1440", "1920x1080" };
-            int[] rates = { 6000, 12000, 17000, 34000, 12000 };
+            string[] sizes = { "1280x720", "1920x1080", "1920x1080", "2560x1440", "1920x1080", "1600x900", "1920x1080" };
+            int[] rates = { 6000, 12000, 17000, 34000, 12000, 6500, 6500 };
             resolution.Text = sizes[videoPreset.SelectedIndex];
-            fps.Value = 60;
+            fps.Value = videoPreset.SelectedIndex == 6 ? 30 : 60;
             bitrate.Value = rates[videoPreset.SelectedIndex];
+            if (videoPreset.SelectedIndex == 5 && captureResolution.SelectedIndex == 0)
+                captureResolution.SelectedIndex = 1;
         };
         buffer.SelectedIndexChanged += (sender, args) => UpdateControls();
         devices.Click += (sender, args) => ScanDevices();
@@ -563,7 +565,7 @@ sealed class StreamSmashWindow : Form
             return;
         }
         string[] encoders = { "auto", "cpu", "amd", "nvidia", "intel" };
-        string[] qualities = { "fast", "balanced", "detail", "detail", "fast" };
+        string[] qualities = { "fast", "balanced", "detail", "detail", "fast", "balanced", "balanced" };
         var args = new List<string> {
             onlyPreview ? "preview" : "record", "--size", resolution.Text.Trim(), "--fps", fps.Value.ToString(),
             "--output-dir", folder.Text.Trim(), "--bitrate", bitrate.Value.ToString(),
