@@ -41,6 +41,7 @@ pub fn run(program: &str, mut args: impl Iterator<Item = String>) -> Result<(), 
             }
         }
         Some("convert") => crate::convert::cli(args.map(Into::into))?,
+        Some("interpolate") => crate::interpolate::cli(args.map(Into::into))?,
         Some("short") => {
             let output = args
                 .next()
@@ -218,6 +219,7 @@ pub fn print_help(program: &str) {
          stream --video-device NAME     Stream RTMP(S) and record a local MKV\n\
          preview --test-pattern --preview-image PATH   Preview without recording\n\
          convert INPUT OUTPUT [--copy]   Convert a video or audio file\n\
+         interpolate INPUT OUTPUT.mp4   Double the frame rate with RIFE AI\n\
          short OUTPUT.mp4 RECORDING.mkv ...   Compile markers and audio highlights\n\
          Add --preview-image PATH to record for a live JPEG preview.\n\n\
          While recording, enter mark moment / mark knockout / mark match-end to write a CSV marker.\n\n\

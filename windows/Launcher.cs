@@ -39,6 +39,7 @@ sealed class StreamSmashWindow : Form
     readonly Button markers = new Button { Text = "試合マーカー", AutoSize = true };
     readonly Button makeShort = new Button { Text = "ショート動画を作る", AutoSize = true };
     readonly Button convertFile = new Button { Text = "ファイルを変換", AutoSize = true };
+    readonly Button interpolate = new Button { Text = "AI補間で書き出す", AutoSize = true };
     readonly CheckBox autoShort = new CheckBox { Text = "録画停止後にショートを自動作成", AutoSize = true };
     readonly ContextMenuStrip markerMenu = new ContextMenuStrip();
     readonly Button openClip = new Button { Text = "最新クリップを開く", AutoSize = true, Enabled = false };
@@ -170,7 +171,7 @@ sealed class StreamSmashWindow : Form
         AddField(layout, 11, "配信 URL（任意）", rtmp);
         AddField(layout, 12, "見せ場の長さ", buffer);
         AddWide(layout, 13, Actions(devices, browse, chooseFolder, audioPeaks, livePreview, autoShort));
-        AddWide(layout, 14, Actions(previewButton, start, stop, save, openClip, markers, makeShort, convertFile));
+        AddWide(layout, 14, Actions(previewButton, start, stop, save, openClip, markers, makeShort, convertFile, interpolate));
         AddWide(layout, 15, status);
         AddWide(layout, 16, encoderStatus);
         AddWide(layout, 17, clipStatus);
@@ -215,7 +216,8 @@ sealed class StreamSmashWindow : Form
         markerMenu.Items.Add("試合終了（F11）", null, (sender, args) => SaveMarker("match-end"));
         markers.Click += (sender, args) => markerMenu.Show(markers, new Point(0, markers.Height));
         makeShort.Click += (sender, args) => ExportShort();
-        convertFile.Click += (sender, args) => ConvertFile();
+        convertFile.Click += (sender, args) => ConvertFile(false);
+        interpolate.Click += (sender, args) => ConvertFile(true);
         openClip.Click += (sender, args) => {
             if (!File.Exists(latestClip)) { clipStatus.Text = "クリップが見つかりません。"; return; }
             try { Process.Start(new ProcessStartInfo(latestClip) { UseShellExecute = true }); }
@@ -481,21 +483,21 @@ sealed class StreamSmashWindow : Form
         return panel;
     }
 
-    void ConvertFile()
+    void ConvertFile(bool ai)
     {
         using (var input = new OpenFileDialog { Title = "変換元を選ぶ" })
         using (var output = new SaveFileDialog {
             Title = "変換先を選ぶ", OverwritePrompt = false, AddExtension = true, DefaultExt = "mp4",
-            Filter = "MP4 (*.mp4)|*.mp4|MKV (*.mkv)|*.mkv|WebM (*.webm)|*.webm|M4A (*.m4a)|*.m4a|WAV (*.wav)|*.wav|MP3 (*.mp3)|*.mp3|FLAC (*.flac)|*.flac|Ogg (*.ogg)|*.ogg"
+            Filter = ai ? "MP4 (*.mp4)|*.mp4" : "MP4 (*.mp4)|*.mp4|MKV (*.mkv)|*.mkv|WebM (*.webm)|*.webm|M4A (*.m4a)|*.m4a|WAV (*.wav)|*.wav|MP3 (*.mp3)|*.mp3|FLAC (*.flac)|*.flac|Ogg (*.ogg)|*.ogg"
         }) {
             if (input.ShowDialog(this) != DialogResult.OK) return;
-            output.FileName = Path.GetFileNameWithoutExtension(input.FileName) + "-converted";
+            output.FileName = Path.GetFileNameWithoutExtension(input.FileName) + (ai ? "-ai-2x" : "-converted");
             if (output.ShowDialog(this) != DialogResult.OK) return;
             if (File.Exists(output.FileName)) {
                 status.Text = "変換先には新しいファイル名を指定してください。";
                 return;
             }
-            Launch(new[] { "convert", input.FileName, output.FileName }, false, "", conversion: true);
+            Launch(new[] { ai ? "interpolate" : "convert", input.FileName, output.FileName }, false, "", conversion: true);
         }
     }
 
@@ -550,6 +552,7 @@ sealed class StreamSmashWindow : Form
         markers.Enabled = recording && !idle && !stopping;
         makeShort.Enabled = idle;
         convertFile.Enabled = idle;
+        interpolate.Enabled = idle;
         autoShort.Enabled = idle;
         volume.Enabled = idle;
         clearOverlay.Enabled = opacity.Enabled = idle && overlay.Text.Length > 0;

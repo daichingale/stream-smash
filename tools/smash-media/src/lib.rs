@@ -7,6 +7,7 @@ mod gst_convert;
 mod gst_highlight;
 mod gst_shorts;
 mod highlight;
+pub mod interpolate;
 mod markers;
 mod session;
 mod shorts;

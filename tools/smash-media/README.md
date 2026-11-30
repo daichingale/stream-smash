@@ -1,6 +1,17 @@
-# Smash Media 0.5.0
+# Smash Media 0.6.0
 
 録画、RTMP(S)配信、ファイル変換を行うRust製CLIです。Windowsでは展開先でPowerShellを開き、同梱の `smash-media.exe` を使えます。GStreamerとFFmpegのバックエンドを選べます。
+
+## AI補間
+
+[RIFE ncnn Vulkan](https://github.com/nihui/rife-ncnn-vulkan/releases) を展開し、GStreamerランタイムを入れます。RIFEの実行ファイルと `rife-v4.6` ディレクトリを `smash-media.exe` と同じフォルダに置くか、以下のように実行ファイルの位置を指定します。
+
+```powershell
+$env:SMASH_MEDIA_RIFE = 'C:\Tools\RIFE\rife-ncnn-vulkan.exe'
+.\smash-media.exe interpolate "録画.mkv" "録画-60fps.mp4"
+```
+
+元が30fpsなら60fps、29.97fpsなら59.94fpsでH.264 MP4に書き出し、最初の音声トラックをAACで保存します。元動画はそのまま残ります。モデルの場所を変える場合は `SMASH_MEDIA_RIFE_MODEL`、GPU番号を指定する場合は `SMASH_MEDIA_RIFE_GPU` を使います。GPUの自動選択が初期設定で、`-1` でCPU実行を選べます。圧縮前のフレームを一時保存するため、書き出し先に空き容量が必要です。ゲーム画面の急な切り替わりや字幕で補間の乱れが出る場合があります。
 
 ## GStreamerで録画・配信・エンコード
 

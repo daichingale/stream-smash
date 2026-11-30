@@ -1,4 +1,4 @@
-# Stream Smash 0.15.0
+# Stream Smash 0.16.0
 
 OBSを経由せず、ゲーム映像の録画と配信を行うオープンソースのWindowsアプリです。エンジンはRust、操作画面はWinFormsです。映像処理はGStreamerまたはFFmpegを選べます。
 
@@ -59,6 +59,8 @@ FFmpegを使わない場合は [GStreamerの公式Windowsランタイム](https:
 プレビューの下に、Stream Smash本体、録画エンジン、映像処理プロセスを合計したCPU・メモリ使用量を毎秒表示します。CPUは全論理プロセッサーを合わせた負荷を100%とします。メモリは各プロセスのワーキングセットの合計です。共有領域が重複するため、アプリ専用メモリの厳密な値とは差が出ます。
 
 ## 配信画質と負荷を調整する
+
+録画済みのファイルは **AI補間で書き出す** からフレームレートを2倍にできます。GStreamerと [RIFE ncnn Vulkan](https://github.com/nihui/rife-ncnn-vulkan/releases) のRIFE v4.6モデルを使い、配信が終わってから映像の中間フレームを生成します。設定方法は [Smash Mediaの手順](tools/smash-media/README.md#ai補間) を参照してください。
 
 | 画質プリセット | 出力 | 映像ビットレート目標 |
 | --- | --- | --- |

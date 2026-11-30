@@ -30,6 +30,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             smash_media::capture_cli::run("smash-media", std::iter::once(action.into()).chain(args))
         }
         "convert" => smash_media::convert::cli(args),
+        "interpolate" => smash_media::interpolate::cli(args),
         "inspect" => {
             let input = args.next().ok_or("Use smash-media inspect INPUT")?;
             if args.next().is_some() {
