@@ -164,22 +164,43 @@ sealed class PreviewPane : Panel
         }
     }
 
+    static bool IsShowing(Control screen)
+    {
+        if (screen == null || !screen.Visible) return false;
+        var window = screen.FindForm();
+        return window != null && window.WindowState != FormWindowState.Minimized
+            && (window.Owner == null || window.Owner.WindowState != FormWindowState.Minimized);
+    }
+
+    bool NeedsMobileFrame()
+    {
+        return mobileClock.ElapsedMilliseconds >= 850
+            && Interlocked.CompareExchange(ref mobileRequested, 0, 0) != 0;
+    }
+
     void ReadFrame()
     {
         if (feed == null) return;
-        if (feed.ReadLatest(frame)) {
-            if (picture.Image == null) {
-                picture.Image = frame;
-                state.Text = "出力プレビュー";
-                displayClock.Start();
+        bool mainVisible = IsShowing(picture);
+        bool sharingVisible = IsShowing(sharePicture);
+        bool mobileDue = NeedsMobileFrame();
+        if ((mainVisible || sharingVisible || mobileDue) && feed.ReadLatest(frame)) {
+            if (mainVisible) {
+                if (picture.Image == null) picture.Image = frame;
+                picture.Invalidate();
             }
-            picture.Invalidate();
-            if (sharePicture != null) {
+            if (sharingVisible) {
                 if (sharePicture.Image == null) sharePicture.Image = frame;
                 sharePicture.Invalidate();
             }
-            displayed++;
-            if (mobileClock.ElapsedMilliseconds >= 850 && Interlocked.Exchange(ref mobileRequested, 0) != 0) {
+            if (mainVisible || sharingVisible) {
+                if (!displayClock.IsRunning) {
+                    state.Text = "出力プレビュー";
+                    displayClock.Start();
+                }
+                displayed++;
+            }
+            if (mobileDue && Interlocked.Exchange(ref mobileRequested, 0) != 0) {
                 using (var thumbnail = new Bitmap(320, 180))
                 using (var graphics = Graphics.FromImage(thumbnail))
                 using (var jpeg = new System.IO.MemoryStream()) {
@@ -195,6 +216,9 @@ sealed class PreviewPane : Panel
         }
         if (feed.Disconnected) {
             state.Text = "プレビュー接続が終了しました。";
+        } else if (!mainVisible && !sharingVisible) {
+            displayClock.Reset();
+            displayed = 0;
         } else if (displayClock.ElapsedMilliseconds >= 1000) {
             state.Text = string.Format("出力プレビュー  •  表示更新 {0:F1} fps", displayed / displayClock.Elapsed.TotalSeconds);
             displayed = 0;
