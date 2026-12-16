@@ -1,0 +1,41 @@
+name: Stream Smash Windows preview
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Test Rust workspace
+        shell: pwsh
+        run: cargo test --workspace --locked
+      - name: Build the Windows app
+        shell: cmd
+        run: build-windows.cmd
+      - name: Verify actual WinForms preview with synthetic frames
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          & $csc /nologo /codepage:65001 /target:exe /out:target\preview-visibility.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll tests\preview_visibility.cs windows\PreviewPane.cs windows\PreviewFeed.cs windows\StudioColors.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Preview test compilation failed' }
+          & target\preview-visibility.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Preview test failed' }
+      - name: Package the verified build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Compress-Archive -Path target/release/StreamSmash.exe,target/release/stream-smash.exe,target/release/smash-media.exe,README.md,LICENSE -DestinationPath Stream-Smash-Windows-x64.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Stream-Smash-Windows-x64
+          path: Stream-Smash-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
