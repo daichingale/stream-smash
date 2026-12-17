@@ -59,6 +59,8 @@ sealed class StreamSmashWindow : Form
     readonly Button shareWindow = new Button { Text = "画面共有ウィンドウ", AutoSize = true };
     readonly TextBox liveOrigin = new TextBox(), liveApprovedAudio = new TextBox();
     readonly Button linkStart = new Button { Text = "リンク配信", AutoSize = true };
+    readonly Button linkQr = new Button { Text = "視聴QR", AutoSize = true, Enabled = false };
+    Form qrWindow;
     readonly Button linkCopy = new Button { Text = "視聴リンクをコピー", AutoSize = true, Enabled = false };
     LiveLink pendingLink, liveLink;
     readonly Button phone = new Button { Text = "スマホリモコン", AutoSize = true };
@@ -132,7 +134,7 @@ sealed class StreamSmashWindow : Form
             new Label { Text = "音声レベル", AutoSize = true, Margin = new Padding(12, 7, 2, 0) }, audioLevel));
         audioLevel.AccessibleName = "録画・配信音声レベル";
         right.Controls.Add(overlayControls, 0, 1);
-        right.Controls.Add(Actions(shareWindow, phone, linkStart, linkCopy, resourceUsage), 0, 2);
+        right.Controls.Add(Actions(shareWindow, phone, linkStart, linkCopy, linkQr, resourceUsage), 0, 2);
         columns.Panel2.Controls.Add(right);
         var shell = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
         shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
@@ -231,6 +233,7 @@ sealed class StreamSmashWindow : Form
             RememberSettings();
             StartCapture(false);
         };
+        linkQr.Click += (sender, args) => ShowWatchQr();
         linkCopy.Click += (sender, args) => {
             if (liveLink == null || !liveLink.Ready || stopping) return;
             try {
@@ -294,7 +297,7 @@ sealed class StreamSmashWindow : Form
             if (liveLink.Ready && !linkCopy.Enabled)
                 clipStatus.Text = liveLink.External ? "HTTPSで視聴リンクに接続できました。" : "このPCで視聴リンクを試せます。";
             else if (liveLink.AwaitingExternal) clipStatus.Text = "映像は準備済み。外部視聴のHTTPSを確認中…";
-            linkCopy.Enabled = liveLink.Ready;
+            UpdateLinkActions();
         };
         UpdateUsage();
         resourceTimer.Start();
@@ -571,12 +574,58 @@ sealed class StreamSmashWindow : Form
         UpdateControls();
     }
 
+    void UpdateLinkActions()
+    {
+        linkCopy.Enabled = liveLink != null && liveLink.Ready && !stopping;
+        linkQr.Enabled = linkCopy.Enabled && liveLink.External;
+        if (!linkQr.Enabled && qrWindow != null) qrWindow.Close();
+        if (linkQr.Enabled && liveLink.ShowQrOnReady) {
+            liveLink.ShowQrOnReady = false;
+            ShowWatchQr();
+        }
+    }
+
+    void ShowWatchQr()
+    {
+        if (liveLink == null || !liveLink.External || !liveLink.Ready || stopping) return;
+        if (qrWindow != null) { qrWindow.Activate(); return; }
+        Bitmap code;
+        try { code = PairingQr.Draw(liveLink.Url); }
+        catch (ArgumentException) {
+            clipStatus.Text = "URLが長すぎます。「視聴リンクをコピー」をお使いください。";
+            return;
+        }
+        var dialog = new Form { Text = "視聴リンクのQRコード", BackColor = Color.White,
+            Font = Font, StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false,
+            FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+            ClientSize = new Size(424, code.Height + 160), KeyPreview = true };
+        var image = new PictureBox { Image = code, Size = code.Size, AccessibleName = "視聴用QRコード",
+            Location = new Point((424 - code.Width) / 2, 44) };
+        var copy = new Button { AutoSize = true, Text = "視聴リンクをコピー" };
+        var close = new Button { AutoSize = true, Text = "閉じる" };
+        var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Top = code.Height + 103 };
+        actions.Controls.AddRange(new Control[] { copy, close });
+        dialog.Controls.AddRange(new Control[] {
+            new Label { Text = "スマホのカメラで読み取って視聴", Width = 424, Height = 44, TextAlign = ContentAlignment.MiddleCenter },
+            image, new Label { Text = "このQRコードを知っている人は視聴できます。\n配信を停止すると無効になります。",
+                Top = code.Height + 44, Width = 424, Height = 56, TextAlign = ContentAlignment.MiddleCenter }, actions });
+        StudioColors.Apply(dialog);
+        StudioColors.Primary(copy);
+        dialog.Shown += (sender, args) => actions.Left = (dialog.ClientSize.Width - actions.Width) / 2;
+        copy.Click += (sender, args) => linkCopy.PerformClick();
+        close.Click += (sender, args) => dialog.Close();
+        dialog.CancelButton = close;
+        dialog.FormClosed += (sender, args) => { image.Image = null; code.Dispose(); qrWindow = null; };
+        qrWindow = dialog;
+        dialog.Show(this);
+    }
+
     void UpdateControls()
     {
         bool idle = engine == null;
         foreach (var control in new Control[] { mode, videoPreset, resolution, fps, bitrate, encoderChoice, backendChoice, folder, rtmp, chooseFolder, previewButton, livePreview }) control.Enabled = idle;
         linkStart.Enabled = idle;
-        linkCopy.Enabled = liveLink != null && liveLink.Ready && !stopping;
+        UpdateLinkActions();
         start.Enabled = idle || (previewing && !stopping);
         source.Visible = mode.SelectedIndex == 0 || mode.SelectedIndex == 1;
         mediaFile.Visible = mode.SelectedIndex == 2;

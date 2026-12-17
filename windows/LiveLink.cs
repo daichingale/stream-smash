@@ -14,6 +14,7 @@ sealed class LiveLink
     public readonly string Token;
     public readonly bool GameAudio;
     public readonly bool External;
+    public bool ShowQrOnReady;
     volatile bool ready;
     volatile bool localReady;
     volatile bool pending;
@@ -92,7 +93,7 @@ sealed class LiveLink
     {
         using (var dialog = new Form { Text = "リンク配信", StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog, ShowInTaskbar = false, MaximizeBox = false, MinimizeBox = false,
-            ClientSize = new Size(550, 454), Font = new Font("Segoe UI", 10) })
+            ClientSize = new Size(550, 494), Font = new Font("Segoe UI", 10) })
         {
             var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(15), FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
             var address = new TextBox { Width = 485, Text = savedOrigin.Text, AccessibleName = "外部視聴用 HTTPS アドレス" };
@@ -113,6 +114,14 @@ sealed class LiveLink
                 ? "初回だけここから設定してください。空欄のままなら配信PCだけで試せます。"
                 : "保存済みのアドレスを使います。配信開始時に接続を確認します。",
                 AutoSize = true, MaximumSize = new Size(490, 0) };
+            var showQr = new CheckBox { Text = "視聴リンクの準備ができたらQRコードを表示", AutoSize = true };
+            EventHandler updateQr = (sender, args) => {
+                string origin;
+                showQr.Enabled = ValidOrigin(address.Text, out origin) && origin.Length > 0;
+                if (!showQr.Enabled) showQr.Checked = false;
+            };
+            address.TextChanged += updateQr;
+            updateQr(null, EventArgs.Empty);
             var confirm = new Button { Text = "リンク配信を開始", AutoSize = true };
             var cancel = new Button { Text = "キャンセル", DialogResult = DialogResult.Cancel, AutoSize = true };
             LiveLink selection = null;
@@ -148,7 +157,7 @@ sealed class LiveLink
                     "選択した機器の音が、そのまま配信に入ります。LINEやマイクの音を含まない、ゲーム専用の入力ですか？",
                     "ゲーム音の確認", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 if (game.Checked && !testTone && !windowMode) approvedAudio.Text = inputAudio;
-                selection = new LiveLink(origin, game.Checked);
+                selection = new LiveLink(origin, game.Checked) { ShowQrOnReady = showQr.Checked };
                 savedOrigin.Text = origin;
                 dialog.DialogResult = DialogResult.OK;
             };
@@ -160,6 +169,7 @@ sealed class LiveLink
             flow.Controls.Add(setup);
             flow.Controls.Add(setupState);
             flow.Controls.Add(new Label { Text = "リンクを知っている人は視聴できます。配信を止めると無効になります。", AutoSize = true, MaximumSize = new Size(485, 0) });
+            flow.Controls.Add(showQr);
             flow.Controls.Add(game);
             flow.Controls.Add(details);
             flow.Controls.Add(actions);
