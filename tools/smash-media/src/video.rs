@@ -108,7 +108,7 @@ impl Encoder {
         }
     }
 
-    pub fn configure(self, command: &mut Command, fps: u16, kbps: u32, quality: Quality) {
+    pub fn configure(self, command: &mut Command, gop_frames: u16, kbps: u32, quality: Quality) {
         let bitrate = format!("{kbps}k");
         let buffer = format!("{}k", kbps * 2);
         let pixel_format = if matches!(self, Self::Cpu | Self::Auto) {
@@ -124,7 +124,7 @@ impl Encoder {
             "-profile:v",
             "high",
             "-g",
-            &(fps * 2).to_string(),
+            &gop_frames.to_string(),
             "-b:v",
             &bitrate,
             "-minrate",
@@ -201,7 +201,7 @@ impl Encoder {
             "-frames:v",
             "2",
         ]);
-        self.configure(&mut command, fps, kbps, quality);
+        self.configure(&mut command, fps * 2, kbps, quality);
         let mut child = command
             .args(["-f", "null", "-"])
             .stdin(Stdio::null())

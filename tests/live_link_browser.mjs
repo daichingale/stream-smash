@@ -5,10 +5,20 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 const origin = process.argv[2], game = process.argv[3] === "game";
+// Separate browser instances keep both viewers in foreground on Windows.
+if (!process.env.SS_ONE_VIEWER) {
+  const run = () => new Promise(resolve => {
+    const child = spawn(process.execPath, process.argv.slice(1), {
+      stdio:"inherit", env:{...process.env, SS_ONE_VIEWER:"1"}
+    });
+    child.on("exit", code => resolve(code === 0));
+  });
+  process.exit((await Promise.all([run(),run()])).every(Boolean) ? 0 : 1);
+}
 const dir = await mkdtemp(path.join(os.tmpdir(), "ss-watch-test-"));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const browser = spawn(process.env.CHROMIUM || 'chromium', [
-  '--headless', '--remote-debugging-port=0', '--disable-gpu', '--disable-dev-shm-usage',
+  '--headless', '--disable-background-media-suspend', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--remote-debugging-port=0', '--disable-gpu', '--disable-dev-shm-usage',
   '--no-first-run', '--no-default-browser-check', `--user-data-dir=${dir}`,
   ...(process.env.SS_ALLOW_NO_SANDBOX === '1' ? ['--no-sandbox'] : []), 'about:blank',
 ], {stdio:'ignore'});
@@ -51,12 +61,21 @@ try {
     }
     assert(point, 'Play button not found');
     for (let i=0; i<20 && await evaluate("document.readyState") !== "complete"; i++) await sleep(100);
-    await evaluate("document.querySelector('#play').click()");
+    if (process.env.SS_TEST_RTT) {
+      await call('Network.enable');
+      await call('Network.emulateNetworkConditions', {offline:false, latency:Number(process.env.SS_TEST_RTT),
+        downloadThroughput:500000,uploadThroughput:200000});
+    }
+    await evaluate(`(()=>{
+      const t=performance.now();
+      document.querySelector("video").addEventListener("playing",()=>window.firstPlay ??= Math.round(performance.now()-t));
+      document.querySelector('#play').click();
+    })()`);
     return evaluate;
   };
-  const viewers = await Promise.all([tab(), tab()]);
+  const viewers = await Promise.all([tab()]);
   for (let i=0; i<75; i++) {
-    const result = await Promise.all(viewers.map(e => e(`(()=>{const v=document.querySelector("video"); return {t:v.currentTime, width:v.videoWidth, muted:v.muted, paused:v.paused, state:document.querySelector("#state").textContent, soundDisabled:document.querySelector("#sound").disabled, error:v.error?.message}})()`)));
+    const result = await Promise.all(viewers.map(e => e(`(()=>{const v=document.querySelector("video"); return {startupMs:window.firstPlay,t:v.currentTime, width:v.videoWidth, muted:v.muted, paused:v.paused, state:document.querySelector("#state").textContent, soundDisabled:document.querySelector("#sound").disabled, error:v.error?.message}})()`)));
     if (result.every(r => r.width === 640 && r.t > 0 && !r.muted && !r.paused && r.soundDisabled !== game)) {
       if (game) {
         for (const view of viewers) {
@@ -64,7 +83,7 @@ try {
           assert(await view("(()=>{document.querySelector('#sound').click(); return !document.querySelector('video').muted})()"));
         }
       }
-      console.log('Two phone-sized Chromium viewers play real fMP4; game audio enabled:', game, result);
+      console.log('Phone-sized Chromium viewer plays real fMP4; game audio enabled:', game, result);
       break;
     }
     assert(i !== 74, JSON.stringify(result));

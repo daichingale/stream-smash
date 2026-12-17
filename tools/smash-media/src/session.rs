@@ -339,12 +339,23 @@ impl Session {
             .encoder
             .resolve(self.size, self.fps, self.bitrate, self.quality)
             .map_err(|error| format!("Could not probe FFmpeg encoders: {error}"))?;
-        encoder.configure(&mut command, self.fps, self.bitrate, self.quality);
+        // Keep HLS cuts aligned with keyframes, even on hardware encoders.
+        let gop_seconds = if self.live.is_some() {
+            live_link::SEGMENT_SECONDS
+        } else {
+            2
+        };
+        encoder.configure(
+            &mut command,
+            self.fps * gop_seconds,
+            self.bitrate,
+            self.quality,
+        );
         command.args([
             "-r",
             &self.fps.to_string(),
             "-force_key_frames",
-            "expr:gte(t,n_forced*2)",
+            &format!("expr:gte(t,n_forced*{gop_seconds})"),
             "-c:a",
             "aac",
             "-b:a",

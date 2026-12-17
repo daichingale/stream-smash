@@ -76,12 +76,14 @@ async function watch() {
         video.src = objectUrl;
         window.addEventListener("pagehide", () => URL.revokeObjectURL(objectUrl), { once: true });
     }
-    const attempting = video.play().catch(() => false);
+    void video.play().catch(() => false);
     let manifest, init, mime;
     for (;;) {
         try {
-            manifest = await fetchAsset("live.m3u8");
-            init = await fetchAsset("init.mp4");
+            // Native HLS already requests the playlist. Only inspect the audio track.
+            [manifest, init] = await Promise.all([
+                native ? null : fetchAsset("live.m3u8"), fetchAsset("init.mp4")
+            ]);
             mime = codec(init);
             break;
         } catch (_) { report("配信を待っています…"); await wait(1300); }
@@ -101,31 +103,38 @@ async function watch() {
     await append(buffer, init, 0);
     let last = -1, playingRequested = false, missing = 0;
     while (ms.readyState === "open" && !video.error) {
+        const cycle = performance.now();
         let pending, resetPosition;
         try {
             const available = manifest.split(/\r?\n/).filter(line => /^seg[0-9]{9,12}\.m4s$/.test(line))
                 .map(name => ({ name, n: Number(name.slice(3, -4)) })).sort((a,b) => a.n - b.n);
             pending = available.filter(part => part.n > last);
             resetPosition = last < 0 || (pending.length && pending[0].n > last + 1);
+            // One independent segment is enough to decode the first frame.
+            // Keep a second segment in reserve on slower connections.
             if (resetPosition) pending = pending.slice(-2);
+            const first = pending.length > 1 && resetPosition && (!video.paused || !playingRequested)
+                ? fetchAsset(pending[1].name).catch(() => null) : null;
             if (!video.paused || !playingRequested) for (const part of pending) {
-                const bytes = await fetchAsset(part.name);
+                const bytes = first && part === pending[1]
+                    ? (await first || await fetchAsset(part.name)) : await fetchAsset(part.name);
                 if (video.currentTime > 18 && buffer.buffered.length && buffer.buffered.start(0) < video.currentTime - 16)
                     await append(buffer, null, video.currentTime - 12);
                 await append(buffer, bytes, 0);
                 last = part.n;
-            }
-            if (buffer.buffered.length && (!playingRequested || (resetPosition && !video.paused))) {
-                const i = buffer.buffered.length - 1;
-                video.currentTime = Math.max(buffer.buffered.start(i), buffer.buffered.end(i) - 2);
-                if (!playingRequested) {
-                    playingRequested = true;
-                    void attempting;
-                    video.play().catch(() => { report("再生ボタンを押してください"); });
+                if (resetPosition && buffer.buffered.length) {
+                    // Do not block playback on the next download.
+                    video.currentTime = buffer.buffered.start(buffer.buffered.length - 1);
+                    resetPosition = false;
+                    if (!playingRequested) {
+                        playingRequested = true;
+                        video.play().catch(() => report("再生ボタンを押してください"));
+                    }
                 }
             }
         } catch (_) { report("映像を再接続しています…"); }
-        await wait(1050);
+        // Include network time in the polling interval.
+        await wait(Math.max(100, 950 - (performance.now() - cycle)));
         try { manifest = await fetchAsset("live.m3u8"); missing = 0; }
         catch (_) {
             if (++missing >= 4) report("配信が終了したか、接続が切れました");

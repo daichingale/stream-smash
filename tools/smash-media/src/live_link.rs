@@ -14,6 +14,7 @@ use std::{
 const HTML: &[u8] = include_bytes!("../../../windows/watch.html");
 const JS: &[u8] = include_bytes!("../../../windows/watch.js");
 const CSS: &[u8] = include_bytes!("../../../windows/watch.css");
+pub const SEGMENT_SECONDS: u16 = 1;
 const MAX_FILE: u64 = 4 * 1024 * 1024;
 
 pub struct Options {
@@ -100,7 +101,7 @@ impl Live {
         let select = if audio { "" } else { "select=v:" };
         let path = &self.relative;
         format!(
-            "|[{select}f=hls:onfail=ignore:hls_time=2:hls_list_size=5:hls_delete_threshold=2:hls_segment_type=fmp4:hls_fmp4_init_filename=init.mp4:hls_flags=delete_segments+temp_file+independent_segments:hls_segment_filename={path}/seg%09d.m4s]{path}/live.m3u8"
+            "|[{select}f=hls:onfail=ignore:hls_time={SEGMENT_SECONDS}:hls_list_size=10:hls_delete_threshold=4:hls_segment_type=fmp4:hls_fmp4_init_filename=init.mp4:hls_flags=delete_segments+temp_file+independent_segments:hls_segment_filename={path}/seg%09d.m4s]{path}/live.m3u8"
         )
     }
 }
