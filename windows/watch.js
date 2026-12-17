@@ -32,7 +32,7 @@ video.addEventListener("pause", () => {
 });
 video.addEventListener("waiting", () => { if (started && !video.paused) report("映像を受信中", true); });
 video.addEventListener("stalled", () => { if (started && !video.paused && video.readyState < 3) report("再接続中", true); });
-video.addEventListener("ended", () => report("配信が終了しました"));
+video.addEventListener("ended", () => { play.textContent = "再読み込み"; report("配信が終了しました"); });
 video.addEventListener("error", () => { if (started) { play.textContent = "再読み込み"; report("再生できません。SafariやChromeをお試しください"); } });
 async function fetchAsset(name) {
     if (!/^(live\.m3u8|init\.mp4|seg[0-9]{9,12}\.m4s)$/.test(name)) throw Error("Invalid asset");
@@ -87,9 +87,14 @@ async function watch() {
         opened = new Promise(resolve => ms.addEventListener("sourceopen", resolve, { once: true }));
         const objectUrl = URL.createObjectURL(ms);
         video.src = objectUrl;
-        window.addEventListener("pagehide", () => URL.revokeObjectURL(objectUrl), { once: true });
+        ms.addEventListener("sourceopen", () => URL.revokeObjectURL(objectUrl), { once: true });
     }
-    void video.play().catch(() => false);
+    void video.play().catch(() => {
+        if (video.paused && !video.error) {
+            play.textContent = "再生する";
+            report("再生ボタンを押してください");
+        }
+    });
     let manifest, init, mime;
     for (let retries = 0;; retries++) {
         try {
@@ -150,6 +155,19 @@ async function watch() {
                 }
             }
         } catch (_) { if (!video.paused && video.readyState < 3) report("再接続中", true); }
+        // A paused viewer needs no periodic playlist traffic. Resume with a
+        // fresh playlist so a long pause cannot request expired segments.
+        if (playingRequested && video.paused && !video.error && !video.ended) {
+            await new Promise(resolve => {
+                const events = ["play", "error", "ended", "emptied"];
+                const resume = () => {
+                    for (const event of events) video.removeEventListener(event, resume);
+                    resolve();
+                };
+                for (const event of events) video.addEventListener(event, resume);
+            });
+            if (video.error || video.ended || ms.readyState !== "open") return;
+        }
         // Include network time in the polling interval.
         await wait(Math.max(100, 950 - (performance.now() - cycle)));
         try { manifest = await fetchAsset("live.m3u8"); missing = 0; }

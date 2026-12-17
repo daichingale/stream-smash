@@ -79,10 +79,29 @@ try {
   for (let i=0; i<75; i++) {
     const result = await Promise.all(viewers.map(e => e(`(()=>{const v=document.querySelector("video"); return {startupMs:window.firstPlay,t:v.currentTime, width:v.videoWidth, muted:v.muted, paused:v.paused, state:document.querySelector("#state").textContent, soundDisabled:document.querySelector("#sound").disabled, error:v.error?.message}})()`)));
     if (result.every(r => r.width === 640 && r.t > 0 && !r.muted && !r.paused && r.soundDisabled !== game)) {
+      if (process.env.SS_TEST_SUSTAIN) {
+        const view = viewers[0];
+        await view(`window.stalls = 0; document.querySelector('video').addEventListener('waiting',()=>window.stalls++)`);
+        await sleep(8000);
+        const progress = await view("document.querySelector('video').currentTime") - result[0].t;
+        console.log("8s progress", progress, "stalls", await view("window.stalls"));
+        assert(progress > 7);
+      }
       for (const view of viewers) {
         assert(await view("document.querySelector('#cover').hidden"));
         assert(await view("document.querySelector('#play').click(); document.querySelector('video').paused"));
+        if (process.env.SS_TEST_SUSTAIN) {
+          const requests = "performance.getEntriesByType('resource').filter(e => e.name.endsWith('live.m3u8')).length";
+          await sleep(1800);
+          const before = await view(requests);
+          await sleep(1200);
+          assert.equal(await view(requests), before, "playlist polling continued during pause");
+        }
         assert(await view("document.querySelector('#play').click(); !document.querySelector('video').paused"));
+        if (process.env.SS_TEST_SUSTAIN) {
+          await sleep(1300);
+          assert(await view("document.querySelector('#cover').hidden && !document.querySelector('video').paused"));
+        }
       }
       if (game) {
         for (const view of viewers) {
