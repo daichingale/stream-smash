@@ -173,11 +173,15 @@ sealed class StreamSmashWindow : Form
         shareWindow.Click += (sender, args) => OpenShareWindow();
         linkStart.Click += (sender, args) => {
             if (mode.SelectedIndex == 3 && !HaveGameWindow()) return;
-            pendingLink = LiveLink.Configure(this, liveOrigin, liveApprovedAudio, mode.SelectedIndex == 1 ? audio.Text.Trim() : "",
+            // A modal dialog pumps messages. Never apply its result to a
+            // different session if the preview ended or the remote took over.
+            var previous = engine;
+            var chosenLink = LiveLink.Configure(this, liveOrigin, liveApprovedAudio, mode.SelectedIndex == 1 ? audio.Text.Trim() : "",
                 mode.SelectedIndex == 0, mode.SelectedIndex == 3, gameAudio.Checked);
-            if (pendingLink == null) return;
-            RememberSettings();
-            StartCapture(false);
+            if (chosenLink == null || closing || stopping || engine != previous) return;
+            if (useSettings) RememberSettings();
+            pendingLink = chosenLink;
+            StartRecording(true);
         };
         linkQr.Click += (sender, args) => ShowWatchQr();
         linkCopy.Click += (sender, args) => {
@@ -352,6 +356,10 @@ sealed class StreamSmashWindow : Form
         if (previewing) {
             recordAfterPreview = true;
             StopRecording();
+            if (!stopping) {
+                recordAfterPreview = false;
+                pendingLink = null;
+            }
         } else StartCapture(false);
     }
 
@@ -780,7 +788,7 @@ sealed class StreamSmashWindow : Form
         bool idle = engine == null;
         timer.Enabled = !idle || mobile != null;
         foreach (var control in new Control[] { mode, videoPreset, resolution, fps, bitrate, encoderChoice, backendChoice, folder, rtmp, chooseFolder, previewButton, livePreview }) control.Enabled = idle;
-        linkStart.Enabled = idle;
+        linkStart.Enabled = idle || (previewing && !stopping);
         UpdateLinkActions();
         start.Enabled = idle || (previewing && !stopping);
         videoLabel.Text = mode.SelectedIndex == 3 ? "ゲーム画面" : mode.SelectedIndex == 2 ? "動画ファイル" : "映像機器";
@@ -964,7 +972,7 @@ sealed class StreamSmashWindow : Form
             engine.StandardInput.WriteLine("q");
             engine.StandardInput.Flush();
             stopping = true;
-            status.Text = previewing ? "プレビューを停止しています…" : "録画を保存しています…";
+            status.Text = pendingLink != null ? "プレビューからリンク配信に切り替えています…" : previewing ? "プレビューを停止しています…" : "録画を保存しています…";
             UpdateControls();
         } catch (IOException error) { status.Text = error.Message; }
     }
@@ -1059,7 +1067,8 @@ sealed class StreamSmashWindow : Form
         }
         if (!engine.HasExited || Interlocked.CompareExchange(ref closedPipes, 0, 0) != 2 || !messages.IsEmpty) return;
         bool wasCapture = recording || previewing;
-        bool beginRecording = recordAfterPreview && !closing;
+        bool beginRecording = recordAfterPreview && !closing && (pendingLink == null || engine.ExitCode == 0);
+        if (!beginRecording) pendingLink = null;
         bool beginShort = recording && !closing && engine.ExitCode == 0 && autoShort.Checked && currentRecording != null;
         status.Text = engine.ExitCode == 0
             ? (converting ? "変換したファイルを保存しました" : exporting ? "ショート動画を保存しました" : recording ? "録画を保存しました" : previewing ? "プレビューを停止しました" : string.Format("映像機器 {0} 台・音声機器 {1} 台", source.Items.Count, audio.Items.Count))
@@ -1072,6 +1081,8 @@ sealed class StreamSmashWindow : Form
         converting = false;
         audioLevel.Value = 0;
         previewing = false;
+        recording = false;
+        stopping = false;
         recordAfterPreview = false;
         if (wasCapture) preview.End();
         UpdateControls();

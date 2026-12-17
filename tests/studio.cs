@@ -54,9 +54,50 @@ class StudioTest
             var clock = System.Diagnostics.Stopwatch.StartNew();
             while (clock.ElapsedMilliseconds < 1800) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
             Require(stop.Enabled, "Preview stopped unexpectedly");
+            var link = (Button)Get(app, "linkStart");
+            Require(link.Enabled, "Link disabled during preview");
+            var answer = new Timer { Interval = 120 };
+            bool accept = false;
+            string folder = null;
+            answer.Tick += (s, e) => {
+                answer.Stop();
+                var dialog = Application.OpenForms[Application.OpenForms.Count - 1];
+                if (!accept) dialog.CancelButton.PerformClick();
+                else {
+                    foreach (Control c in dialog.Controls[0].Controls)
+                        if (c is ComboBox && c.AccessibleName == "リンク配信の画質") ((ComboBox)c).SelectedIndex = 1;
+                    dialog.AcceptButton.PerformClick();
+                }
+            };
+            answer.Start();
+            link.PerformClick();
+            Require(stop.Enabled && (bool)Get(app,"previewing"), "Cancel interrupted preview");
+            // The integration build must use a separate loopback port outside Funnel.
+            if (Environment.GetEnvironmentVariable("SS_TEST_TRANSITION") == "1") {
+                Require(!LiveLink.Port.Equals(18717), "Do not use public relay");
+                folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ss-test-" + Guid.NewGuid().ToString("N"));
+                ((TextBox)Get(app, "folder")).Text = folder;
+                accept = true;
+                answer.Start();
+                link.PerformClick();
+                clock.Restart();
+                var copy = (Button)Get(app,"linkCopy");
+                while (!copy.Enabled && clock.ElapsedMilliseconds < 18000) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
+                var active = (LiveLink)Get(app,"liveLink");
+                Require(copy.Enabled && active != null && active.Light && !active.External, "Preview to link failed");
+                Console.WriteLine("Synthetic preview to loopback-only 540p link passed");
+            }
+            answer.Dispose();
+            clock.Restart();
             stop.PerformClick();
             while (poll.Enabled && clock.ElapsedMilliseconds < 12000) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
             Require(!poll.Enabled && !stop.Enabled, "Preview cleanup");
+            Require(((Label)Get(app,"session")).Text == "待機中", "Idle state not restored");
+            if (folder != null && System.IO.Directory.Exists(folder)) {
+                foreach (string path in System.IO.Directory.GetFiles(folder, "StreamSmash-*.mkv"))
+                    System.IO.File.Delete(path);
+                System.IO.Directory.Delete(folder);
+            }
             Console.WriteLine("Studio navigation, transport visibility, idle timer and focus passed");
         }
     }
