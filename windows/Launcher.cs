@@ -19,6 +19,9 @@ sealed class StreamSmashWindow : Form
     readonly ComboBox source = new ComboBox();
     readonly ComboBox audio = new ComboBox();
     readonly TextBox mediaFile = new TextBox();
+    readonly ComboBox gameWindow = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "配信するゲームのウィンドウ" };
+    readonly CheckBox gameAudio = new CheckBox { Text = "選んだゲームの音だけ", Checked = true, AutoSize = true, Dock = DockStyle.Top };
+    readonly Button refreshWindows = new Button { Text = "ウィンドウを更新", AutoSize = true };
     readonly ComboBox resolution = new ComboBox();
     readonly ComboBox captureResolution = new ComboBox();
     readonly ComboBox videoPreset = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
@@ -142,7 +145,7 @@ sealed class StreamSmashWindow : Form
         shell.Controls.Add(title, 0, 0);
         shell.Controls.Add(columns, 0, 1);
         Controls.Add(shell);
-        mode.Items.AddRange(new object[] { "テスト映像・音声", "キャプチャー機器", "動画ファイル" });
+        mode.Items.AddRange(new object[] { "テスト映像・音声", "キャプチャー機器", "動画ファイル", "PCゲームのウィンドウ" });
         mode.SelectedIndex = 0;
         source.MaxDropDownItems = audio.MaxDropDownItems = 14;
         resolution.Items.AddRange(new object[] { "1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160" });
@@ -158,12 +161,17 @@ sealed class StreamSmashWindow : Form
         buffer.Items.AddRange(new object[] { "オフ", "10 秒", "30 秒", "60 秒" });
         buffer.SelectedIndex = 2;
         var inputs = new Panel { Height = source.PreferredHeight };
-        source.Dock = mediaFile.Dock = DockStyle.Top;
+        source.Dock = mediaFile.Dock = gameWindow.Dock = DockStyle.Top;
         inputs.Controls.Add(source);
         inputs.Controls.Add(mediaFile);
+        inputs.Controls.Add(gameWindow);
+        var soundInputs = new Panel { Height = audio.PreferredHeight, Dock = DockStyle.Top };
+        audio.Dock = DockStyle.Top;
+        soundInputs.Controls.Add(audio);
+        soundInputs.Controls.Add(gameAudio);
         AddField(layout, 0, "入力", mode);
         AddField(layout, 1, "映像機器／動画", inputs);
-        AddField(layout, 2, "音声機器", audio);
+        AddField(layout, 2, "音声", soundInputs);
         AddField(layout, 3, "キャプチャー解像度", captureResolution);
         AddField(layout, 4, "画質プリセット", videoPreset);
         AddField(layout, 5, "出力解像度", resolution);
@@ -174,7 +182,7 @@ sealed class StreamSmashWindow : Form
         AddField(layout, 10, "録画先", folder);
         AddField(layout, 11, "配信 URL（任意）", rtmp);
         AddField(layout, 12, "見せ場の長さ", buffer);
-        AddWide(layout, 13, Actions(devices, browse, chooseFolder, audioPeaks, livePreview, autoShort));
+        AddWide(layout, 13, Actions(devices, browse, refreshWindows, chooseFolder, audioPeaks, livePreview, autoShort));
         AddWide(layout, 14, Actions(previewButton, start, stop, save, openClip, markers, makeShort, convertFile, interpolate));
         AddWide(layout, 15, status);
         AddWide(layout, 16, encoderStatus);
@@ -183,6 +191,7 @@ sealed class StreamSmashWindow : Form
         mode.SelectedIndexChanged += (sender, args) => {
             UpdateControls();
             if (mode.SelectedIndex == 1 && !hasScanned && engine == null) ScanDevices();
+            if (mode.SelectedIndex == 3 && engine == null) RefreshGameWindows();
         };
         rtmp.TextChanged += (sender, args) => start.Text = string.IsNullOrWhiteSpace(rtmp.Text) ? "録画開始" : "録画と配信を開始";
         videoPreset.SelectedIndexChanged += (sender, args) => {
@@ -196,6 +205,8 @@ sealed class StreamSmashWindow : Form
         };
         buffer.SelectedIndexChanged += (sender, args) => UpdateControls();
         devices.Click += (sender, args) => ScanDevices();
+        refreshWindows.Click += (sender, args) => RefreshGameWindows();
+        gameWindow.DropDown += (sender, args) => RefreshGameWindows();
         browse.Click += (sender, args) => {
             using (var dialog = new OpenFileDialog())
                 if (dialog.ShowDialog(this) == DialogResult.OK) mediaFile.Text = dialog.FileName;
@@ -213,7 +224,9 @@ sealed class StreamSmashWindow : Form
         previewButton.Click += (sender, args) => StartCapture(true);
         shareWindow.Click += (sender, args) => OpenShareWindow();
         linkStart.Click += (sender, args) => {
-            pendingLink = LiveLink.Configure(this, liveOrigin, liveApprovedAudio, mode.SelectedIndex == 1 ? audio.Text.Trim() : "", mode.SelectedIndex == 0);
+            if (mode.SelectedIndex == 3 && !HaveGameWindow()) return;
+            pendingLink = LiveLink.Configure(this, liveOrigin, liveApprovedAudio, mode.SelectedIndex == 1 ? audio.Text.Trim() : "",
+                mode.SelectedIndex == 0, mode.SelectedIndex == 3, gameAudio.Checked);
             if (pendingLink == null) return;
             RememberSettings();
             StartCapture(false);
@@ -565,8 +578,12 @@ sealed class StreamSmashWindow : Form
         linkStart.Enabled = idle;
         linkCopy.Enabled = liveLink != null && liveLink.Ready && !stopping;
         start.Enabled = idle || (previewing && !stopping);
-        source.Visible = mode.SelectedIndex != 2;
+        source.Visible = mode.SelectedIndex == 0 || mode.SelectedIndex == 1;
         mediaFile.Visible = mode.SelectedIndex == 2;
+        gameWindow.Visible = gameAudio.Visible = refreshWindows.Visible = mode.SelectedIndex == 3;
+        gameWindow.Enabled = gameAudio.Enabled = refreshWindows.Enabled = idle && mode.SelectedIndex == 3;
+        audio.Visible = mode.SelectedIndex != 3;
+        if (mode.SelectedIndex == 3) backendChoice.Enabled = false;
         source.Enabled = idle && mode.SelectedIndex == 1;
         mediaFile.Enabled = idle && mode.SelectedIndex == 2;
         audio.Enabled = idle && mode.SelectedIndex == 1;
@@ -589,12 +606,36 @@ sealed class StreamSmashWindow : Form
         preview.SettingsEnabled = idle;
     }
 
+    void RefreshGameWindows()
+    {
+        if (engine != null) return;
+        var selected = gameWindow.SelectedItem as GameWindow;
+        gameWindow.BeginUpdate();
+        gameWindow.Items.Clear();
+        foreach (var item in GameWindow.Visible()) {
+            int index = gameWindow.Items.Add(item);
+            if (selected != null && item.Argument == selected.Argument) gameWindow.SelectedIndex = index;
+        }
+        gameWindow.EndUpdate();
+        if (selected == null || gameWindow.SelectedItem == null)
+            status.Text = gameWindow.Items.Count == 0 ? "ゲームを開いてから、ウィンドウ一覧を更新してください。" : "配信するゲームのウィンドウを選んでください。";
+    }
+
+    bool HaveGameWindow()
+    {
+        var item = gameWindow.SelectedItem as GameWindow;
+        if (item != null && item.IsCurrent()) return true;
+        status.Text = "ゲームのウィンドウが見つかりません。一覧を更新して選び直してください。";
+        return false;
+    }
+
     void StartCapture(bool onlyPreview)
     {
         var link = onlyPreview ? null : pendingLink;
         pendingLink = null;
         string video = mode.SelectedIndex == 2 ? mediaFile.Text.Trim() : source.Text.Trim();
-        if ((mode.SelectedIndex != 0 && video.Length == 0)
+        if (mode.SelectedIndex == 3 && !HaveGameWindow()) return;
+        if (((mode.SelectedIndex == 1 || mode.SelectedIndex == 2) && video.Length == 0)
             || (!onlyPreview && string.IsNullOrWhiteSpace(folder.Text)) || string.IsNullOrWhiteSpace(resolution.Text)) {
             status.Text = "入力、解像度、録画先を指定してください。";
             return;
@@ -617,6 +658,11 @@ sealed class StreamSmashWindow : Form
                 else if (capture.Length > 0 && capture != "出力と同じ") args.AddRange(new[] { "--capture-size", capture });
                 break;
             case 2: args.AddRange(new[] { "--input", video }); break;
+            case 3:
+                var chosen = (GameWindow)gameWindow.SelectedItem;
+                args.AddRange(new[] { "--window", chosen.Argument, "--backend", "ffmpeg" });
+                if (!onlyPreview && (link == null ? gameAudio.Checked : link.GameAudio)) args.Add("--window-audio");
+                break;
         }
         if (!onlyPreview && buffer.SelectedIndex > 0) {
             string[] lengths = { "", "10", "30", "60" };

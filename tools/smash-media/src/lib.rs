@@ -15,6 +15,7 @@ mod shorts;
 mod stream;
 mod video;
 mod wav;
+mod window_input;
 
 pub use gst::{MediaBackend, inspect};
 pub use wav::{WaveFormat, WaveInfo, inspect_wave};

@@ -61,6 +61,7 @@ pub fn run(program: &str, mut args: impl Iterator<Item = String>) -> Result<(), 
             };
             let mut input = None;
             let mut audio = None;
+            let mut window_audio = false;
             let mut link_port = None;
             let mut link_game_audio = false;
             let mut backend = None;
@@ -76,6 +77,26 @@ pub fn run(program: &str, mut args: impl Iterator<Item = String>) -> Result<(), 
                     }
                     "--test-pattern" => Some(Input::TestPattern),
                     "--video-device" => Some(Input::DirectShow(value()?, None)),
+                    "--window" => {
+                        let window = value()?;
+                        let (hwnd, pid) = window
+                            .split_once(':')
+                            .ok_or("Use --window HWND:PID (decimal)")?;
+                        let hwnd: u64 = hwnd.parse()?;
+                        let pid: u32 = pid.parse()?;
+                        if hwnd == 0 || pid == 0 {
+                            return Err("Select an active game window".into());
+                        }
+                        Some(Input::Window {
+                            hwnd,
+                            pid,
+                            audio: false,
+                        })
+                    }
+                    "--window-audio" => {
+                        window_audio = true;
+                        None
+                    }
                     "--input" => Some(Input::File(PathBuf::from(value()?))),
                     "--audio-device" => {
                         audio = Some(value()?);
@@ -202,9 +223,24 @@ pub fn run(program: &str, mut args: impl Iterator<Item = String>) -> Result<(), 
                 }
             }
             session.input = match (input, audio) {
-                (Some(Input::DirectShow(video, _)), audio) => Input::DirectShow(video, audio),
-                (Some(input), None) => input,
-                (None, _) => return Err("Choose --video-device, --input, or --test-pattern".into()),
+                (Some(Input::Window { hwnd, pid, .. }), None) => Input::Window {
+                    hwnd,
+                    pid,
+                    audio: window_audio,
+                },
+                (Some(Input::DirectShow(video, _)), audio) if !window_audio => {
+                    Input::DirectShow(video, audio)
+                }
+                (Some(input), None) if !window_audio => input,
+                (_, _) if window_audio => return Err(
+                    "--window-audio requires --window and cannot be combined with --audio-device"
+                        .into(),
+                ),
+                (None, _) => {
+                    return Err(
+                        "Choose --window, --video-device, --input, or --test-pattern".into(),
+                    );
+                }
                 _ => return Err("--audio-device requires --video-device".into()),
             };
             if let Some(port) = link_port {
@@ -229,6 +265,7 @@ pub fn print_help(program: &str) {
         "{program}\n\n\
          devices                        List Windows DirectShow inputs\n\
          record --test-pattern          Record a generated picture and tone\n\
+         record --window HWND:PID [--window-audio]  Record one Windows game window\n\
          record --video-device NAME     Record a Windows capture device\n\
          record --input FILE            Record a media file at playback speed\n\n\
          stream --video-device NAME     Stream RTMP(S) and record a local MKV\n\

@@ -88,7 +88,7 @@ sealed class LiveLink
         return true;
     }
 
-    public static LiveLink Configure(IWin32Window owner, TextBox savedOrigin, TextBox approvedAudio, string inputAudio, bool testTone)
+    public static LiveLink Configure(IWin32Window owner, TextBox savedOrigin, TextBox approvedAudio, string inputAudio, bool testTone, bool windowMode, bool gameAudio)
     {
         using (var dialog = new Form { Text = "リンク配信", StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog, ShowInTaskbar = false, MaximizeBox = false, MinimizeBox = false,
@@ -100,10 +100,11 @@ sealed class LiveLink
                 && !System.Text.RegularExpressions.Regex.IsMatch(inputAudio,
                     "microphone|マイク|stereo mix|ステレオ.?ミ(キ|ッ)|loopback|desktop audio|what u hear",
                     System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-            var game = new CheckBox { Text = testTone ? "合成テスト音を配信する" : "選んだ機器のゲーム音だけ配信する",
-                AutoSize = true, Enabled = dedicated || testTone, Checked = dedicated || testTone };
+            var game = new CheckBox { Text = testTone ? "合成テスト音を配信する" : windowMode ? "選んだゲームの音だけ配信する" : "選んだ機器のゲーム音だけ配信する",
+                AutoSize = true, Enabled = dedicated || testTone || windowMode, Checked = dedicated || testTone || (windowMode && gameAudio) };
             var details = new Label { AutoSize = true, MaximumSize = new Size(475, 0),
                 Text = testTone ? "テスト映像と機械音だけです。実際の画面やマイクは共有しません。"
+                    : windowMode ? "選んだゲームだけを取り込みます。PC全体・マイク・別のLINEアプリの音は取り込みません。"
                     : dedicated ? "選択中: " + inputAudio + "\r\nHDMIキャプチャーなどのゲーム専用音声だけを選んでください。PC全体・マイク・ステレオミキサーは使わないでください。"
                     : "ゲーム専用の音声機器が未選択です。このままでは映像のみになります。" };
             var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Width = 485 };
@@ -143,10 +144,10 @@ sealed class LiveLink
                     address.Focus();
                     return;
                 }
-                if (game.Checked && !testTone && !string.Equals(approvedAudio.Text, inputAudio, StringComparison.Ordinal) && MessageBox.Show(dialog,
+                if (game.Checked && !testTone && !windowMode && !string.Equals(approvedAudio.Text, inputAudio, StringComparison.Ordinal) && MessageBox.Show(dialog,
                     "選択した機器の音が、そのまま配信に入ります。LINEやマイクの音を含まない、ゲーム専用の入力ですか？",
                     "ゲーム音の確認", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-                if (game.Checked && !testTone) approvedAudio.Text = inputAudio;
+                if (game.Checked && !testTone && !windowMode) approvedAudio.Text = inputAudio;
                 selection = new LiveLink(origin, game.Checked);
                 savedOrigin.Text = origin;
                 dialog.DialogResult = DialogResult.OK;
