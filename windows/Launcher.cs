@@ -54,6 +54,10 @@ sealed class StreamSmashWindow : Form
     readonly ProgressBar audioLevel = new ProgressBar { Minimum = 0, Maximum = 60, Width = 108 };
     readonly PreviewPane preview = new PreviewPane();
     readonly Button shareWindow = new Button { Text = "画面共有ウィンドウ", AutoSize = true };
+    readonly TextBox liveOrigin = new TextBox(), liveApprovedAudio = new TextBox();
+    readonly Button linkStart = new Button { Text = "リンク配信", AutoSize = true };
+    readonly Button linkCopy = new Button { Text = "視聴リンクをコピー", AutoSize = true, Enabled = false };
+    LiveLink pendingLink, liveLink;
     readonly Button phone = new Button { Text = "スマホリモコン", AutoSize = true };
     readonly Label resourceUsage = new Label {
         Text = "Stream Smash の CPU・メモリを計測中…", AutoSize = true,
@@ -125,7 +129,7 @@ sealed class StreamSmashWindow : Form
             new Label { Text = "音声レベル", AutoSize = true, Margin = new Padding(12, 7, 2, 0) }, audioLevel));
         audioLevel.AccessibleName = "録画・配信音声レベル";
         right.Controls.Add(overlayControls, 0, 1);
-        right.Controls.Add(Actions(shareWindow, phone, resourceUsage), 0, 2);
+        right.Controls.Add(Actions(shareWindow, phone, linkStart, linkCopy, resourceUsage), 0, 2);
         columns.Panel2.Controls.Add(right);
         var shell = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
         shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
@@ -208,6 +212,21 @@ sealed class StreamSmashWindow : Form
         start.Click += (sender, args) => StartRecording(false);
         previewButton.Click += (sender, args) => StartCapture(true);
         shareWindow.Click += (sender, args) => OpenShareWindow();
+        linkStart.Click += (sender, args) => {
+            pendingLink = LiveLink.Configure(this, liveOrigin, liveApprovedAudio, mode.SelectedIndex == 1 ? audio.Text.Trim() : "", mode.SelectedIndex == 0);
+            if (pendingLink == null) return;
+            RememberSettings();
+            StartCapture(false);
+        };
+        linkCopy.Click += (sender, args) => {
+            if (liveLink == null || !liveLink.Ready || stopping) return;
+            try {
+                Clipboard.SetText(liveLink.Url);
+                clipStatus.Text = liveLink.External ? "視聴リンクをコピーしました。LINEグループに貼れます。" : "このPCで試すためのリンクをコピーしました。外部視聴にはHTTPS中継が必要です。";
+            } catch (System.Runtime.InteropServices.ExternalException) {
+                clipStatus.Text = "コピーできませんでした。もう一度お試しください。";
+            }
+        };
         phone.Click += (sender, args) => OpenPhone();
         stop.Click += (sender, args) => StopRecording();
         save.Click += (sender, args) => SaveHighlight();
@@ -254,7 +273,16 @@ sealed class StreamSmashWindow : Form
         };
         UpdateControls();
         timer.Start();
-        resourceTimer.Tick += (sender, args) => { UpdateUsage(); PublishMobile(); };
+        resourceTimer.Tick += (sender, args) => {
+            UpdateUsage();
+            PublishMobile();
+            if (liveLink == null || stopping) return;
+            liveLink.Probe();
+            if (liveLink.Ready && !linkCopy.Enabled)
+                clipStatus.Text = liveLink.External ? "HTTPSで視聴リンクに接続できました。" : "このPCで視聴リンクを試せます。";
+            else if (liveLink.AwaitingExternal) clipStatus.Text = "映像は準備済み。外部視聴のHTTPSを確認中…";
+            linkCopy.Enabled = liveLink.Ready;
+        };
         UpdateUsage();
         resourceTimer.Start();
     }
@@ -294,7 +322,7 @@ sealed class StreamSmashWindow : Form
             { "mode", mode }, { "video", source }, { "audio", audio }, { "media", mediaFile },
             { "capture", captureResolution }, { "preset", videoPreset }, { "resolution", resolution },
             { "fps", fps }, { "bitrate", bitrate }, { "encoder", encoderChoice }, { "backend", backendChoice }, { "folder", folder },
-            { "clip", buffer }, { "audioPeaks", audioPeaks }, { "livePreview", livePreview },
+            { "liveOrigin", liveOrigin }, { "liveApprovedAudio", liveApprovedAudio }, { "clip", buffer }, { "audioPeaks", audioPeaks }, { "livePreview", livePreview },
             { "overlay", overlay }, { "opacity", opacity }, { "volume", volume }, { "autoShort", autoShort }
         };
     }
@@ -534,6 +562,8 @@ sealed class StreamSmashWindow : Form
     {
         bool idle = engine == null;
         foreach (var control in new Control[] { mode, videoPreset, resolution, fps, bitrate, encoderChoice, backendChoice, folder, rtmp, chooseFolder, previewButton, livePreview }) control.Enabled = idle;
+        linkStart.Enabled = idle;
+        linkCopy.Enabled = liveLink != null && liveLink.Ready && !stopping;
         start.Enabled = idle || (previewing && !stopping);
         source.Visible = mode.SelectedIndex != 2;
         mediaFile.Visible = mode.SelectedIndex == 2;
@@ -561,6 +591,8 @@ sealed class StreamSmashWindow : Form
 
     void StartCapture(bool onlyPreview)
     {
+        var link = onlyPreview ? null : pendingLink;
+        pendingLink = null;
         string video = mode.SelectedIndex == 2 ? mediaFile.Text.Trim() : source.Text.Trim();
         if ((mode.SelectedIndex != 0 && video.Length == 0)
             || (!onlyPreview && string.IsNullOrWhiteSpace(folder.Text)) || string.IsNullOrWhiteSpace(resolution.Text)) {
@@ -570,9 +602,10 @@ sealed class StreamSmashWindow : Form
         string[] encoders = { "auto", "cpu", "amd", "nvidia", "intel" };
         string[] qualities = { "fast", "balanced", "detail", "detail", "fast", "balanced", "balanced" };
         var args = new List<string> {
-            onlyPreview ? "preview" : "record", "--size", resolution.Text.Trim(), "--fps", fps.Value.ToString(),
-            "--output-dir", folder.Text.Trim(), "--bitrate", bitrate.Value.ToString(),
-            "--encoder", encoders[encoderChoice.SelectedIndex], "--quality", qualities[videoPreset.SelectedIndex]
+            onlyPreview ? "preview" : "record", "--size", link == null ? resolution.Text.Trim() : "1280x720",
+            "--fps", link == null ? fps.Value.ToString() : "30",
+            "--output-dir", folder.Text.Trim(), "--bitrate", link == null ? bitrate.Value.ToString() : "1800",
+            "--encoder", encoders[encoderChoice.SelectedIndex], "--quality", link == null ? qualities[videoPreset.SelectedIndex] : "fast"
         };
         switch (mode.SelectedIndex) {
             case 0: args.Add("--test-pattern"); break;
@@ -580,7 +613,7 @@ sealed class StreamSmashWindow : Form
                 args.AddRange(new[] { "--video-device", video });
                 if (!string.IsNullOrWhiteSpace(audio.Text)) args.AddRange(new[] { "--audio-device", audio.Text.Trim() });
                 string capture = captureResolution.Text.Trim();
-                if (capture == "機器の既定") args.AddRange(new[] { "--capture-size", "auto" });
+                if (capture == "機器の既定" || (link != null && capture == "出力と同じ")) args.AddRange(new[] { "--capture-size", "auto" });
                 else if (capture.Length > 0 && capture != "出力と同じ") args.AddRange(new[] { "--capture-size", capture });
                 break;
             case 2: args.AddRange(new[] { "--input", video }); break;
@@ -591,8 +624,12 @@ sealed class StreamSmashWindow : Form
             if (audioPeaks.Checked) args.Add("--audio-peaks");
         }
         if (!onlyPreview) args.AddRange(new[] { "--audio-volume", volume.Value.ToString(), "--audio-meter" });
-        string destination = onlyPreview || recordWithoutStreaming ? "" : rtmp.Text.Trim();
+        string destination = onlyPreview || recordWithoutStreaming || link != null ? "" : rtmp.Text.Trim();
         if (destination.Length > 0) args.Add("--stream");
+        if (link != null) {
+            args.AddRange(new[] { "--live-link-port", LiveLink.Port.ToString(CultureInfo.InvariantCulture) });
+            if (link.GameAudio) args.Add("--live-link-game-audio");
+        }
         if (overlay.Text.Length > 0)
             args.AddRange(new[] { "--overlay", overlay.Text, "--overlay-opacity", opacity.Value.ToString() });
         if (!string.IsNullOrWhiteSpace(cameraUrl.Text))
@@ -607,8 +644,9 @@ sealed class StreamSmashWindow : Form
                 encoderStatus.Text = error.Message;
             }
         }
-        Launch(args, !onlyPreview, destination, onlyPreview);
+        Launch(args, !onlyPreview, destination, onlyPreview, link: link);
         if (engine == null) preview.End();
+        else if (link != null) clipStatus.Text = "リンク配信の映像を準備しています。";
     }
 
     static string Quote(string argument)
@@ -617,13 +655,15 @@ sealed class StreamSmashWindow : Form
         return "\"" + Regex.Replace(escaped, @"(\\+)$", "$1$1") + "\"";
     }
 
-    void Launch(IEnumerable<string> args, bool record, string destination, bool onlyPreview = false, bool shortExport = false, bool conversion = false)
+    void Launch(IEnumerable<string> args, bool record, string destination, bool onlyPreview = false, bool shortExport = false, bool conversion = false, LiveLink link = null)
     {
         var info = new ProcessStartInfo {
             FileName = Engine, Arguments = string.Join(" ", args.Select(Quote)), UseShellExecute = false,
             CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
             RedirectStandardInput = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
         };
+        info.EnvironmentVariables.Remove("STREAM_SMASH_LINK_TOKEN");
+        if (link != null) info.EnvironmentVariables["STREAM_SMASH_LINK_TOKEN"] = link.Token;
         if (destination.Length > 0) info.EnvironmentVariables["STREAM_SMASH_RTMP_URL"] = destination;
         else {
             info.EnvironmentVariables.Remove("STREAM_SMASH_RTMP_URL");
@@ -643,6 +683,7 @@ sealed class StreamSmashWindow : Form
         if (record) encoderStatus.Text = "";
         closedPipes = 0;
         engine = child;
+        liveLink = link;
         recording = record;
         if (record) currentRecording = null;
         exporting = shortExport || conversion;
@@ -771,6 +812,8 @@ sealed class StreamSmashWindow : Form
             : "処理に失敗しました。詳細はログを確認してください。";
         engine.Dispose();
         engine = null;
+        if (liveLink != null) clipStatus.Text = "配信を終了しました。視聴リンクは無効です。";
+        liveLink = null;
         exporting = false;
         converting = false;
         audioLevel.Value = 0;

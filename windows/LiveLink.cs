@@ -1,0 +1,173 @@
+using System;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Windows.Forms;
+
+sealed class LiveLink
+{
+    public const int Port = 18717;
+    readonly string origin;
+    public readonly string Token;
+    public readonly bool GameAudio;
+    public readonly bool External;
+    volatile bool ready;
+    volatile bool localReady;
+    volatile bool pending;
+    DateTime nextCheck;
+    public bool Ready { get { return ready; } }
+    public bool AwaitingExternal { get { return External && localReady && !ready; } }
+    public string Url { get { return origin + "/watch/" + Token + "/"; } }
+
+    public LiveLink(string origin, bool gameAudio)
+    {
+        External = !string.IsNullOrEmpty(origin);
+        this.origin = External ? origin : "http://127.0.0.1:" + Port.ToString(CultureInfo.InvariantCulture);
+        GameAudio = gameAudio;
+        var bytes = new byte[32];
+        using (var random = RandomNumberGenerator.Create()) random.GetBytes(bytes);
+        Token = BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
+    }
+
+    static bool PlaylistReady(string url, bool external)
+    {
+        try {
+            // An explicitly configured HTTPS entry must present a trusted certificate.
+            // TCP errors are retried by the next probe; redirects are never followed.
+            if (external && ServicePointManager.SecurityProtocol != 0)
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+            var request = (HttpWebRequest)WebRequest.Create(url);
+            request.Method = "GET";
+            request.Timeout = external ? 2600 : 850;
+            request.ReadWriteTimeout = request.Timeout;
+            if (!external) request.Proxy = null;
+            request.AllowAutoRedirect = false;
+            request.KeepAlive = false;
+            using (var reply = (HttpWebResponse)request.GetResponse()) {
+                if (reply.StatusCode != HttpStatusCode.OK || reply.ContentType != "application/vnd.apple.mpegurl"
+                    || reply.ContentLength < 1 || reply.ContentLength > 4096) return false;
+                using (var body = new StreamReader(reply.GetResponseStream())) {
+                    string line;
+                    int segments = 0;
+                    while ((line = body.ReadLine()) != null && segments < 3)
+                        if (line.StartsWith("#EXTINF:", StringComparison.Ordinal)) segments++;
+                    return segments >= 3;
+                }
+            }
+        } catch (WebException) { return false; }
+        catch (IOException) { return false; }
+    }
+
+    public void Probe()
+    {
+        if (ready || pending || DateTime.UtcNow < nextCheck) return;
+        pending = true;
+        nextCheck = DateTime.UtcNow.AddSeconds(1);
+        ThreadPool.QueueUserWorkItem(_ => {
+            try {
+                localReady = PlaylistReady("http://127.0.0.1:" + Port.ToString(CultureInfo.InvariantCulture)
+                    + "/watch/" + Token + "/live.m3u8", false);
+                ready = localReady && (!External || PlaylistReady(Url + "live.m3u8", true));
+            } finally { pending = false; }
+        });
+    }
+
+    public static bool ValidOrigin(string text, out string origin)
+    {
+        origin = "";
+        if (string.IsNullOrWhiteSpace(text)) return true;
+        Uri uri;
+        if (!Uri.TryCreate(text.Trim(), UriKind.Absolute, out uri) || uri.Scheme != "https"
+            || uri.HostNameType != UriHostNameType.Dns || uri.IsLoopback || !uri.Host.Contains(".")
+            || uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0 || uri.AbsolutePath != "/")
+            return false;
+        origin = uri.GetLeftPart(UriPartial.Authority);
+        return true;
+    }
+
+    public static LiveLink Configure(IWin32Window owner, TextBox savedOrigin, TextBox approvedAudio, string inputAudio, bool testTone)
+    {
+        using (var dialog = new Form { Text = "リンク配信", StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog, ShowInTaskbar = false, MaximizeBox = false, MinimizeBox = false,
+            ClientSize = new Size(550, 454), Font = new Font("Segoe UI", 10) })
+        {
+            var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(15), FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
+            var address = new TextBox { Width = 485, Text = savedOrigin.Text, AccessibleName = "外部視聴用 HTTPS アドレス" };
+            bool dedicated = !string.IsNullOrWhiteSpace(inputAudio)
+                && !System.Text.RegularExpressions.Regex.IsMatch(inputAudio,
+                    "microphone|マイク|stereo mix|ステレオ.?ミ(キ|ッ)|loopback|desktop audio|what u hear",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            var game = new CheckBox { Text = testTone ? "合成テスト音を配信する" : "選んだ機器のゲーム音だけ配信する",
+                AutoSize = true, Enabled = dedicated || testTone, Checked = dedicated || testTone };
+            var details = new Label { AutoSize = true, MaximumSize = new Size(475, 0),
+                Text = testTone ? "テスト映像と機械音だけです。実際の画面やマイクは共有しません。"
+                    : dedicated ? "選択中: " + inputAudio + "\r\nHDMIキャプチャーなどのゲーム専用音声だけを選んでください。PC全体・マイク・ステレオミキサーは使わないでください。"
+                    : "ゲーム専用の音声機器が未選択です。このままでは映像のみになります。" };
+            var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Width = 485 };
+            var setup = new Button { Text = "外部視聴を設定", AutoSize = true };
+            var setupState = new Label { Text = string.IsNullOrWhiteSpace(savedOrigin.Text)
+                ? "初回だけここから設定してください。空欄のままなら配信PCだけで試せます。"
+                : "保存済みのアドレスを使います。配信開始時に接続を確認します。",
+                AutoSize = true, MaximumSize = new Size(490, 0) };
+            var confirm = new Button { Text = "リンク配信を開始", AutoSize = true };
+            var cancel = new Button { Text = "キャンセル", DialogResult = DialogResult.Cancel, AutoSize = true };
+            LiveLink selection = null;
+            bool settingUp = false;
+            dialog.FormClosing += (sender, args) => { if (settingUp) args.Cancel = true; };
+            setup.Click += async (sender, args) => {
+                settingUp = true;
+                setup.Enabled = address.Enabled = confirm.Enabled = cancel.Enabled = false;
+                try {
+                    string configured = await FunnelSetup.Configure(dialog, note => {
+                        if (!dialog.IsDisposed) setupState.Text = note;
+                    });
+                    if (!dialog.IsDisposed && !string.IsNullOrEmpty(configured)) address.Text = configured;
+                } catch (System.ComponentModel.Win32Exception) {
+                    if (!dialog.IsDisposed) setupState.Text = "Windowsの許可がなかったため設定しませんでした。";
+                } catch (InvalidOperationException) {
+                    if (!dialog.IsDisposed) setupState.Text = "設定を確認できません。Tailscaleを更新してからお試しください。";
+                } catch (ArgumentException) {
+                    if (!dialog.IsDisposed) setupState.Text = "Tailscaleの設定形式を読み取れませんでした。";
+                } finally {
+                    settingUp = false;
+                    if (!dialog.IsDisposed) setup.Enabled = address.Enabled = confirm.Enabled = cancel.Enabled = true;
+                }
+            };
+            confirm.Click += (sender, args) => {
+                string origin;
+                if (!ValidOrigin(address.Text, out origin)) {
+                    MessageBox.Show(dialog, "公開 HTTPS アドレスだけを入力してください（例: https://配信PCのホスト名:10000）。パスや鍵は不要です。", "アドレスを確認");
+                    address.Focus();
+                    return;
+                }
+                if (game.Checked && !testTone && !string.Equals(approvedAudio.Text, inputAudio, StringComparison.Ordinal) && MessageBox.Show(dialog,
+                    "選択した機器の音が、そのまま配信に入ります。LINEやマイクの音を含まない、ゲーム専用の入力ですか？",
+                    "ゲーム音の確認", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                if (game.Checked && !testTone) approvedAudio.Text = inputAudio;
+                selection = new LiveLink(origin, game.Checked);
+                savedOrigin.Text = origin;
+                dialog.DialogResult = DialogResult.OK;
+            };
+            actions.Controls.AddRange(new Control[] { confirm, cancel });
+            flow.Controls.Add(new Label { Text = "LINEに貼る視聴リンクを作る", AutoSize = true, Font = new Font("Segoe UI Semibold", 15) });
+            flow.Controls.Add(new Label { Text = "720p / 30fps・映像 1.8 Mbps 目安。ゲーム音とLINE通話を分けられます。", AutoSize = true });
+            flow.Controls.Add(new Label { Text = "外部視聴用 HTTPS アドレス（未設定ならこのPCで試す）", AutoSize = true, Margin = new Padding(3, 12, 3, 2) });
+            flow.Controls.Add(address);
+            flow.Controls.Add(setup);
+            flow.Controls.Add(setupState);
+            flow.Controls.Add(new Label { Text = "リンクを知っている人は視聴できます。配信を止めると無効になります。", AutoSize = true, MaximumSize = new Size(485, 0) });
+            flow.Controls.Add(game);
+            flow.Controls.Add(details);
+            flow.Controls.Add(actions);
+            dialog.Controls.Add(flow);
+            dialog.AcceptButton = confirm;
+            dialog.CancelButton = cancel;
+            StudioColors.Apply(dialog);
+            StudioColors.Primary(confirm);
+            return dialog.ShowDialog(owner) == DialogResult.OK ? selection : null;
+        }
+    }
+}

@@ -28,6 +28,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Preview test compilation failed' }
           & target\preview-visibility.exe
           if ($LASTEXITCODE -ne 0) { throw 'Preview test failed' }
+      - name: Check dedicated HTTPS setup rules
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          & $csc /nologo /codepage:65001 /target:exe /out:target\funnel-setup.exe /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll tests\funnel_setup.cs windows\FunnelSetup.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Funnel setup test compilation failed' }
+          & target\funnel-setup.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Funnel setup test failed' }
+      - name: Check link capture with and without game audio
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'FFmpeg installation failed' }
+          }
+          python tests/live_link.py target/release/stream-smash.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Live link capture test failed' }
       - name: Package the verified build
         shell: pwsh
         run: |

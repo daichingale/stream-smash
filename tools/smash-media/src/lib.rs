@@ -8,6 +8,7 @@ mod gst_highlight;
 mod gst_shorts;
 mod highlight;
 pub mod interpolate;
+mod live_link;
 mod markers;
 mod session;
 mod shorts;
@@ -46,6 +47,7 @@ impl Backend {
         command
             .env_remove("SMASH_MEDIA_RTMP_URL")
             .env_remove("STREAM_SMASH_RTMP_URL")
+            .env_remove("STREAM_SMASH_LINK_TOKEN")
             .env_remove("FFREPORT");
         command
     }
