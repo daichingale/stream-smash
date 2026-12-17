@@ -59,6 +59,8 @@ sealed class StreamSmashWindow : Form
     readonly Button shareWindow = new Button { Text = "画面共有ウィンドウ", AutoSize = true };
     readonly TextBox liveOrigin = new TextBox(), liveApprovedAudio = new TextBox();
     readonly Button linkStart = new Button { Text = "リンク配信", AutoSize = true };
+    readonly Button linkQr = new Button { Text = "視聴QR", AutoSize = true, Enabled = false };
+    Form qrWindow;
     readonly Button linkCopy = new Button { Text = "視聴リンクをコピー", AutoSize = true, Enabled = false };
     LiveLink pendingLink, liveLink;
     readonly Button phone = new Button { Text = "スマホリモコン", AutoSize = true };
@@ -98,7 +100,9 @@ sealed class StreamSmashWindow : Form
         using (var window = new StreamSmashWindow()) Application.Run(window);
     }
 
-    StreamSmashWindow()
+    StreamSmashWindow() : this(true) {}
+
+    internal StreamSmashWindow(bool useSettings)
     {
         Text = "Stream Smash";
         StartPosition = FormStartPosition.CenterScreen;
@@ -107,44 +111,6 @@ sealed class StreamSmashWindow : Form
         Font = new Font("Segoe UI", 10);
         BackColor = StudioColors.Background;
         KeyPreview = true;
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 19 };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 195));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int row = 0; row < 18; row++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var columns = new SplitContainer { Dock = DockStyle.Fill, Size = ClientSize, SplitterDistance = 510, SplitterWidth = 8 };
-        columns.Panel1MinSize = 460;
-        columns.Panel2MinSize = 280;
-        columns.Panel1.Controls.Add(layout);
-        var right = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 3 };
-        right.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        right.Controls.Add(preview, 0, 0);
-        var overlayControls = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, Padding = new Padding(10), BackColor = StudioColors.Panel };
-        overlayControls.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 154));
-        overlayControls.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        AddField(overlayControls, 0, "オーバーレイ PNG", overlay);
-        AddField(overlayControls, 1, "不透明度 (%)", opacity);
-        AddField(overlayControls, 2, "サブカメラ URL", cameraUrl);
-        AddField(overlayControls, 3, "録画・配信音量 (%)", volume);
-        AddWide(overlayControls, 4, Actions(chooseOverlay, clearOverlay,
-            new Label { Text = "音声レベル", AutoSize = true, Margin = new Padding(12, 7, 2, 0) }, audioLevel));
-        audioLevel.AccessibleName = "録画・配信音声レベル";
-        right.Controls.Add(overlayControls, 0, 1);
-        right.Controls.Add(Actions(shareWindow, phone, linkStart, linkCopy, resourceUsage), 0, 2);
-        columns.Panel2.Controls.Add(right);
-        var shell = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
-        shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
-        shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var title = new Label {
-            Text = "Stream Smash", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
-            Padding = new Padding(20, 0, 0, 0), Font = new Font("Segoe UI Semibold", 18),
-            ForeColor = StudioColors.Accent
-        };
-        shell.Controls.Add(title, 0, 0);
-        shell.Controls.Add(columns, 0, 1);
-        Controls.Add(shell);
         mode.Items.AddRange(new object[] { "テスト映像・音声", "キャプチャー機器", "動画ファイル", "PCゲームのウィンドウ" });
         mode.SelectedIndex = 0;
         source.MaxDropDownItems = audio.MaxDropDownItems = 14;
@@ -169,25 +135,7 @@ sealed class StreamSmashWindow : Form
         audio.Dock = DockStyle.Top;
         soundInputs.Controls.Add(audio);
         soundInputs.Controls.Add(gameAudio);
-        AddField(layout, 0, "入力", mode);
-        AddField(layout, 1, "映像機器／動画", inputs);
-        AddField(layout, 2, "音声", soundInputs);
-        AddField(layout, 3, "キャプチャー解像度", captureResolution);
-        AddField(layout, 4, "画質プリセット", videoPreset);
-        AddField(layout, 5, "出力解像度", resolution);
-        AddField(layout, 6, "フレームレート", fps);
-        AddField(layout, 7, "映像ビットレート（kbps）", bitrate);
-        AddField(layout, 8, "エンコーダー", encoderChoice);
-        AddField(layout, 9, "映像処理", backendChoice);
-        AddField(layout, 10, "録画先", folder);
-        AddField(layout, 11, "配信 URL（任意）", rtmp);
-        AddField(layout, 12, "見せ場の長さ", buffer);
-        AddWide(layout, 13, Actions(devices, browse, refreshWindows, chooseFolder, audioPeaks, livePreview, autoShort));
-        AddWide(layout, 14, Actions(previewButton, start, stop, save, openClip, markers, makeShort, convertFile, interpolate));
-        AddWide(layout, 15, status);
-        AddWide(layout, 16, encoderStatus);
-        AddWide(layout, 17, clipStatus);
-        AddWide(layout, 18, activity);
+        BuildDesk(inputs, soundInputs);
         mode.SelectedIndexChanged += (sender, args) => {
             UpdateControls();
             if (mode.SelectedIndex == 1 && !hasScanned && engine == null) ScanDevices();
@@ -225,12 +173,17 @@ sealed class StreamSmashWindow : Form
         shareWindow.Click += (sender, args) => OpenShareWindow();
         linkStart.Click += (sender, args) => {
             if (mode.SelectedIndex == 3 && !HaveGameWindow()) return;
-            pendingLink = LiveLink.Configure(this, liveOrigin, liveApprovedAudio, mode.SelectedIndex == 1 ? audio.Text.Trim() : "",
+            // A modal dialog pumps messages. Never apply its result to a
+            // different session if the preview ended or the remote took over.
+            var previous = engine;
+            var chosenLink = LiveLink.Configure(this, liveOrigin, liveApprovedAudio, mode.SelectedIndex == 1 ? audio.Text.Trim() : "",
                 mode.SelectedIndex == 0, mode.SelectedIndex == 3, gameAudio.Checked);
-            if (pendingLink == null) return;
-            RememberSettings();
-            StartCapture(false);
+            if (chosenLink == null || closing || stopping || engine != previous) return;
+            if (useSettings) RememberSettings();
+            pendingLink = chosenLink;
+            StartRecording(true);
         };
+        linkQr.Click += (sender, args) => ShowWatchQr();
         linkCopy.Click += (sender, args) => {
             if (liveLink == null || !liveLink.Ready || stopping) return;
             try {
@@ -272,12 +225,9 @@ sealed class StreamSmashWindow : Form
             recordAfterPreview = false;
             StopRecording();
         };
-        FormClosed += (sender, args) => { RememberSettings(); StopMobile(); timer.Dispose(); resourceTimer.Dispose(); markerMenu.Dispose(); };
+        FormClosed += (sender, args) => { if (useSettings) RememberSettings(); StopMobile(); timer.Dispose(); resourceTimer.Dispose(); markerMenu.Dispose(); };
         timer.Tick += (sender, args) => { ReadActivity(); ReadMobileActions(); };
-        StudioColors.Apply(this);
-        title.ForeColor = StudioColors.Accent;
-        StudioColors.Primary(start);
-        RestoreSettings();
+        if (useSettings) RestoreSettings();
         RefreshBackend();
         backendChoice.SelectedIndexChanged += (sender, args) => {
             RefreshBackend();
@@ -285,16 +235,16 @@ sealed class StreamSmashWindow : Form
             if (mode.SelectedIndex == 1 && engine == null) ScanDevices();
         };
         UpdateControls();
-        timer.Start();
+        // Poll the engine queue only when there is an engine or mobile remote.
         resourceTimer.Tick += (sender, args) => {
-            UpdateUsage();
+            if (WindowState != FormWindowState.Minimized || mobile != null) UpdateUsage();
             PublishMobile();
             if (liveLink == null || stopping) return;
             liveLink.Probe();
             if (liveLink.Ready && !linkCopy.Enabled)
                 clipStatus.Text = liveLink.External ? "HTTPSで視聴リンクに接続できました。" : "このPCで視聴リンクを試せます。";
             else if (liveLink.AwaitingExternal) clipStatus.Text = "映像は準備済み。外部視聴のHTTPSを確認中…";
-            linkCopy.Enabled = liveLink.Ready;
+            UpdateLinkActions();
         };
         UpdateUsage();
         resourceTimer.Start();
@@ -302,6 +252,13 @@ sealed class StreamSmashWindow : Form
 
     protected override bool ProcessCmdKey(ref Message message, Keys key)
     {
+        if (key == Keys.F6) { ToggleFocus(); return true; }
+        int tab = (int)(key & Keys.KeyCode) - (int)Keys.D1;
+        if ((key & Keys.Modifiers) == Keys.Control && tab >= 0 && tab < pages.Length) {
+            if (desk.Panel1Collapsed) ToggleFocus();
+            SelectPage(tab);
+            return true;
+        }
         if (markers.Enabled) {
             string marker = key == Keys.F9 ? "moment" : key == Keys.F10 ? "knockout" : key == Keys.F11 ? "match-end" : null;
             if (marker != null) { SaveMarker(marker); return true; }
@@ -399,6 +356,10 @@ sealed class StreamSmashWindow : Form
         if (previewing) {
             recordAfterPreview = true;
             StopRecording();
+            if (!stopping) {
+                recordAfterPreview = false;
+                pendingLink = null;
+            }
         } else StartCapture(false);
     }
 
@@ -414,6 +375,7 @@ sealed class StreamSmashWindow : Form
                 mobile = new MobileRemote(ip, body.ToArray(), mobileActions.Enqueue,
                     () => mobileSnapshot, preview.MobileImage, tailnetOnly);
             }
+            timer.Start();
             PublishMobile();
             return mobile;
         }, StopMobile);
@@ -425,6 +387,7 @@ sealed class StreamSmashWindow : Form
     {
         if (mobile != null) mobile.Dispose();
         mobile = null;
+        timer.Enabled = engine != null;
         mobileResult = "";
         preview.ClearMobile();
         string ignored;
@@ -504,6 +467,208 @@ sealed class StreamSmashWindow : Form
             status.Text = "現在の録画では映像表示がオフです。次回の開始前にオンにしてください。";
     }
 
+    readonly SplitContainer desk = new SplitContainer { Dock = DockStyle.Fill, SplitterWidth = 6, FixedPanel = FixedPanel.Panel1 };
+    readonly Label session = new Label { AutoSize = true, Anchor = AnchorStyles.Right, Padding = new Padding(12, 6, 12, 6) };
+    readonly Button focus = new Button { Text = "集中表示  F6", AutoSize = true, Anchor = AnchorStyles.Right };
+    readonly Button[] navigation = new Button[4];
+    readonly Panel[] pages = new Panel[4];
+    readonly Label videoLabel = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
+
+
+    static Label Section(string text)
+    {
+        return new Label { Text = text, AutoSize = true, Margin = new Padding(3, 15, 0, 9),
+            Font = new Font("Segoe UI Semibold", 10), Tag = "section" };
+    }
+
+    static TableLayoutPanel Sheet()
+    {
+        var table = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Padding = new Padding(14, 0, 14, 16) };
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 162));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        return table;
+    }
+
+    void SelectPage(int index)
+    {
+        desk.Panel1.SuspendLayout();
+
+        for (int i = 0; i < pages.Length; i++) {
+            pages[i].Visible = index == i;
+            StudioColors.Tab(navigation[i], index == i);
+        }
+        desk.Panel1.ResumeLayout(true);
+    }
+
+    void ToggleFocus()
+    {
+        desk.Panel1Collapsed = !desk.Panel1Collapsed;
+        focus.Text = desk.Panel1Collapsed ? "設定を表示  F6" : "集中表示  F6";
+    }
+
+    void UpdateSession()
+    {
+        string text = stopping ? "停止処理中" : liveLink != null ?
+            (liveLink.Ready ? (liveLink.External ? "●  リンク配信中" : "●  PC内配信") : "リンク準備中") :
+            recording ? "●  録画中" : previewing ? "プレビュー中" : exporting ? "書き出し中" : engine != null ? "検索中" : "待機中";
+        if (liveLink != null && !stopping) text += liveLink.Light ? "  540p" : "  720p";
+        if (session.Text == text) return;
+        session.Text = text;
+        session.BackColor = recording && !stopping ? Color.FromArgb(170, 39, 68) : Color.FromArgb(38, 58, 81);
+        session.ForeColor = Color.White;
+        session.AccessibleName = text;
+    }
+
+    void BuildDesk(Panel inputs, Panel soundInputs)
+    {
+        SuspendLayout();
+        desk.Size = ClientSize;
+        desk.SplitterDistance = 462;
+        desk.Panel1MinSize = 400;
+        desk.Panel2MinSize = 420;
+        desk.SizeChanged += (sender, args) => {
+            if (!desk.Panel1Collapsed && desk.Width >= 826 && desk.Width < 960)
+                desk.SplitterDistance = 400;
+        };
+        desk.Panel1.BackColor = StudioColors.Panel;
+        var nav = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = pages.Length, RowCount = 1, Height = 48, Padding = new Padding(10, 6, 10, 0) };
+        string[] names = { "入力", "録画設定", "クリップ", "ログ" };
+        for (int i = 0; i < pages.Length; i++) {
+            int index = i;
+            nav.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+            var button = navigation[i] = new Button { Text = names[i], Dock = DockStyle.Fill, Margin = new Padding(1), AccessibleDescription = "Ctrl+" + (i + 1) };
+            button.Click += (sender, args) => SelectPage(index);
+            nav.Controls.Add(button, i, 0);
+            pages[i] = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+            desk.Panel1.Controls.Add(pages[i]);
+        }
+        desk.Panel1.Controls.Add(nav);
+        var input = Sheet();
+        pages[0].Controls.Add(input);
+        AddWide(input, 0, Section("01    映像と音声"));
+        AddField(input, 1, "入力", mode);
+        input.Controls.Add(videoLabel, 0, 2);
+        inputs.Dock = DockStyle.Fill;
+        input.Controls.Add(inputs, 1, 2);
+        AddField(input, 3, "音声", soundInputs);
+        AddWide(input, 4, Actions(devices, browse, refreshWindows));
+        var testInfo = new Label { Text = "テスト用の映像と合成音を使います。", AutoSize = true, Margin = new Padding(3, 7, 3, 7) };
+        AddField(input, 5, "キャプチャー解像度", captureResolution);
+        AddField(input, 6, "録画・配信音量 (%)", volume);
+        AddWide(input, 7, Section("02    画面の合成"));
+        AddField(input, 8, "オーバーレイ PNG", overlay);
+        AddWide(input, 9, Actions(chooseOverlay, clearOverlay));
+        AddField(input, 10, "不透明度 (%)", opacity);
+        AddField(input, 11, "サブカメラ URL", cameraUrl);
+        AddWide(input, 12, Section("03    プレビュー"));
+        AddWide(input, 13, livePreview);
+        input.Controls.Add(testInfo, 0, 14);
+        input.SetColumnSpan(testInfo, 2);
+        Action updateInputs = () => {
+            bool capture = mode.SelectedIndex == 1, test = mode.SelectedIndex == 0;
+            testInfo.Visible = test;
+            videoLabel.Visible = inputs.Visible = !test;
+            soundInputs.Visible = input.GetControlFromPosition(0, 3).Visible = capture || mode.SelectedIndex == 3;
+            captureResolution.Visible = input.GetControlFromPosition(0, 5).Visible = capture;
+        };
+        mode.SelectedIndexChanged += (sender, args) => updateInputs();
+        updateInputs();
+
+        var output = Sheet();
+        pages[1].Controls.Add(output);
+        AddWide(output, 0, Section("録画画質"));
+        AddField(output, 1, "画質プリセット", videoPreset);
+        AddField(output, 2, "出力解像度", resolution);
+        AddField(output, 3, "フレームレート", fps);
+        AddField(output, 4, "映像レート (kbps)", bitrate);
+        AddField(output, 5, "エンコーダー", encoderChoice);
+        AddField(output, 6, "映像処理", backendChoice);
+        AddWide(output, 7, Section("保存と配信"));
+        AddField(output, 8, "録画先", folder);
+        AddWide(output, 9, Actions(chooseFolder));
+        AddField(output, 10, "RTMP URL（任意）", rtmp);
+        AddWide(output, 11, new Label { AutoSize = true, MaximumSize = new Size(345, 0),
+            Text = "リンク配信は専用の画質を使います。RTMP URL の入力は不要です。", Margin = new Padding(3, 10, 3, 0) });
+
+        var clips = Sheet();
+        pages[2].Controls.Add(clips);
+        AddWide(clips, 0, Section("見せ場の保存"));
+        AddField(clips, 1, "見せ場の長さ", buffer);
+        AddWide(clips, 2, audioPeaks);
+        AddWide(clips, 3, autoShort);
+        AddWide(clips, 4, Actions(openClip));
+        AddWide(clips, 5, Section("動画の書き出し"));
+        AddWide(clips, 6, Actions(makeShort, convertFile, interpolate));
+        AddWide(clips, 7, Section("録画中のショートカット"));
+        AddWide(clips, 8, new Label { AutoSize = true, Text = "F8    見せ場を保存     F9    注目シーン\nF10  撃墜                  F11  試合終了" });
+        pages[3].Padding = new Padding(12);
+        pages[3].Controls.Add(activity);
+
+        var right = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(10), ColumnCount = 1, RowCount = 6 };
+        right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        right.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        for (int i = 1; i < 6; i++) right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        right.Controls.Add(preview, 0, 0);
+        var transport = Actions(previewButton, start, linkStart, stop, linkCopy, linkQr);
+        transport.Padding = new Padding(5);
+        transport.BackColor = StudioColors.Panel;
+        right.Controls.Add(transport, 0, 1);
+        audioLevel.AccessibleName = "録画・配信音声レベル";
+        audioLevel.Margin = new Padding(3, 8, 3, 3);
+        audioLevel.Height = 16;
+        right.Controls.Add(Actions(save, markers, shareWindow, phone, new Label { Text = "音量", AutoSize = true, Margin = new Padding(8, 7, 0, 0) }, audioLevel), 0, 2);
+        right.Controls.Add(status, 0, 3);
+        right.Controls.Add(clipStatus, 0, 4);
+        right.Controls.Add(encoderStatus, 0, 5);
+        foreach (var label in new[] { status, clipStatus, encoderStatus }) {
+            label.AutoSize = false;
+            label.Dock = DockStyle.Top;
+            label.Height = 22;
+            label.AutoEllipsis = true;
+            label.Margin = new Padding(6, 1, 6, 1);
+            label.Visible = label.Text.Length > 0;
+            label.TextChanged += (sender, args) => label.Visible = label.Text.Length > 0;
+        }
+        desk.Panel2.Controls.Add(right);
+        foreach (var action in new[] { save, markers, shareWindow, phone })
+            action.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        right.SizeChanged += (sender, args) => {
+            bool narrow = right.Width < 660;
+            save.Text = narrow ? "保存 F8" : "見せ場を保存（F8）";
+            markers.Text = narrow ? "マーカー" : "試合マーカー";
+            shareWindow.Text = narrow ? "画面共有" : "画面共有ウィンドウ";
+            phone.Text = narrow ? "リモコン" : "スマホリモコン";
+        };
+        var header = new TableLayoutPanel { Dock = DockStyle.Top, Height = 62, Padding = new Padding(16, 0, 12, 0), BackColor = StudioColors.Ink, ColumnCount = 4, RowCount = 1 };
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var brand = new Label { Text = "STREAM SMASH", AutoSize = true, Anchor = AnchorStyles.Left,
+            Font = new Font("Segoe UI", 16, FontStyle.Bold | FontStyle.Italic), Padding = new Padding(10, 0, 0, 0) };
+        brand.Paint += (sender, e) => { using (var brush = new SolidBrush(StudioColors.Mint)) e.Graphics.FillRectangle(brush, 0, 5, 4, brand.Height - 9); };
+        resourceUsage.BackColor = StudioColors.Ink;
+        resourceUsage.AutoSize = false;
+        resourceUsage.AutoEllipsis = true;
+        resourceUsage.Dock = DockStyle.Fill;
+        resourceUsage.TextAlign = ContentAlignment.MiddleRight;
+        header.Controls.Add(brand, 0, 0);
+        header.Controls.Add(resourceUsage, 1, 0);
+        header.Controls.Add(session, 2, 0);
+        header.Controls.Add(focus, 3, 0);
+        Controls.Add(desk);
+        Controls.Add(header);
+        StudioColors.Apply(this);
+        brand.ForeColor = Color.White;
+        resourceUsage.ForeColor = Color.FromArgb(190, 209, 230);
+        StudioColors.Primary(linkStart);
+        start.ForeColor = StudioColors.Accent;
+        stop.ForeColor = Color.FromArgb(171, 27, 55);
+        focus.Click += (sender, args) => ToggleFocus();
+        SelectPage(0);
+        ResumeLayout(true);
+    }
+
     static void AddField(TableLayoutPanel table, int row, string label, Control field)
     {
         table.Controls.Add(new Label { Text = label, TextAlign = ContentAlignment.MiddleLeft, Dock = DockStyle.Fill }, 0, row);
@@ -571,13 +736,64 @@ sealed class StreamSmashWindow : Form
         UpdateControls();
     }
 
+    void UpdateLinkActions()
+    {
+        UpdateSession();
+        linkCopy.Enabled = liveLink != null && liveLink.Ready && !stopping;
+        linkQr.Enabled = linkCopy.Enabled && liveLink.External;
+        if (!linkQr.Enabled && qrWindow != null) qrWindow.Close();
+        if (linkQr.Enabled && liveLink.ShowQrOnReady) {
+            liveLink.ShowQrOnReady = false;
+            ShowWatchQr();
+        }
+    }
+
+    void ShowWatchQr()
+    {
+        if (liveLink == null || !liveLink.External || !liveLink.Ready || stopping) return;
+        if (qrWindow != null) { qrWindow.Activate(); return; }
+        Bitmap code;
+        try { code = PairingQr.Draw(liveLink.Url); }
+        catch (ArgumentException) {
+            clipStatus.Text = "URLが長すぎます。「視聴リンクをコピー」をお使いください。";
+            return;
+        }
+        var dialog = new Form { Text = "視聴リンクのQRコード", BackColor = Color.White,
+            Font = Font, StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false,
+            FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+            ClientSize = new Size(424, code.Height + 160), KeyPreview = true };
+        var image = new PictureBox { Image = code, Size = code.Size, AccessibleName = "視聴用QRコード",
+            Location = new Point((424 - code.Width) / 2, 44) };
+        var copy = new Button { AutoSize = true, Text = "視聴リンクをコピー" };
+        var close = new Button { AutoSize = true, Text = "閉じる" };
+        var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Top = code.Height + 103 };
+        actions.Controls.AddRange(new Control[] { copy, close });
+        dialog.Controls.AddRange(new Control[] {
+            new Label { Text = "スマホのカメラで読み取って視聴", Width = 424, Height = 44, TextAlign = ContentAlignment.MiddleCenter },
+            image, new Label { Text = "このQRコードを知っている人は視聴できます。\n配信を停止すると無効になります。",
+                Top = code.Height + 44, Width = 424, Height = 56, TextAlign = ContentAlignment.MiddleCenter }, actions });
+        StudioColors.Apply(dialog);
+        StudioColors.Primary(copy);
+        dialog.Shown += (sender, args) => actions.Left = (dialog.ClientSize.Width - actions.Width) / 2;
+        copy.Click += (sender, args) => linkCopy.PerformClick();
+        close.Click += (sender, args) => dialog.Close();
+        dialog.CancelButton = close;
+        dialog.FormClosed += (sender, args) => { image.Image = null; code.Dispose(); qrWindow = null; };
+        qrWindow = dialog;
+        dialog.Show(this);
+    }
+
     void UpdateControls()
     {
         bool idle = engine == null;
+        timer.Enabled = !idle || mobile != null;
         foreach (var control in new Control[] { mode, videoPreset, resolution, fps, bitrate, encoderChoice, backendChoice, folder, rtmp, chooseFolder, previewButton, livePreview }) control.Enabled = idle;
-        linkStart.Enabled = idle;
-        linkCopy.Enabled = liveLink != null && liveLink.Ready && !stopping;
+        linkStart.Enabled = idle || (previewing && !stopping);
+        UpdateLinkActions();
         start.Enabled = idle || (previewing && !stopping);
+        videoLabel.Text = mode.SelectedIndex == 3 ? "ゲーム画面" : mode.SelectedIndex == 2 ? "動画ファイル" : "映像機器";
+        devices.Visible = mode.SelectedIndex == 1;
+        browse.Visible = mode.SelectedIndex == 2;
         source.Visible = mode.SelectedIndex == 0 || mode.SelectedIndex == 1;
         mediaFile.Visible = mode.SelectedIndex == 2;
         gameWindow.Visible = gameAudio.Visible = refreshWindows.Visible = mode.SelectedIndex == 3;
@@ -643,9 +859,9 @@ sealed class StreamSmashWindow : Form
         string[] encoders = { "auto", "cpu", "amd", "nvidia", "intel" };
         string[] qualities = { "fast", "balanced", "detail", "detail", "fast", "balanced", "balanced" };
         var args = new List<string> {
-            onlyPreview ? "preview" : "record", "--size", link == null ? resolution.Text.Trim() : "1280x720",
+            onlyPreview ? "preview" : "record", "--size", link == null ? resolution.Text.Trim() : link.VideoSize,
             "--fps", link == null ? fps.Value.ToString() : "30",
-            "--output-dir", folder.Text.Trim(), "--bitrate", link == null ? bitrate.Value.ToString() : "1800",
+            "--output-dir", folder.Text.Trim(), "--bitrate", link == null ? bitrate.Value.ToString() : link.VideoKbps,
             "--encoder", encoders[encoderChoice.SelectedIndex], "--quality", link == null ? qualities[videoPreset.SelectedIndex] : "fast"
         };
         switch (mode.SelectedIndex) {
@@ -756,7 +972,7 @@ sealed class StreamSmashWindow : Form
             engine.StandardInput.WriteLine("q");
             engine.StandardInput.Flush();
             stopping = true;
-            status.Text = previewing ? "プレビューを停止しています…" : "録画を保存しています…";
+            status.Text = pendingLink != null ? "プレビューからリンク配信に切り替えています…" : previewing ? "プレビューを停止しています…" : "録画を保存しています…";
             UpdateControls();
         } catch (IOException error) { status.Text = error.Message; }
     }
@@ -851,7 +1067,8 @@ sealed class StreamSmashWindow : Form
         }
         if (!engine.HasExited || Interlocked.CompareExchange(ref closedPipes, 0, 0) != 2 || !messages.IsEmpty) return;
         bool wasCapture = recording || previewing;
-        bool beginRecording = recordAfterPreview && !closing;
+        bool beginRecording = recordAfterPreview && !closing && (pendingLink == null || engine.ExitCode == 0);
+        if (!beginRecording) pendingLink = null;
         bool beginShort = recording && !closing && engine.ExitCode == 0 && autoShort.Checked && currentRecording != null;
         status.Text = engine.ExitCode == 0
             ? (converting ? "変換したファイルを保存しました" : exporting ? "ショート動画を保存しました" : recording ? "録画を保存しました" : previewing ? "プレビューを停止しました" : string.Format("映像機器 {0} 台・音声機器 {1} 台", source.Items.Count, audio.Items.Count))
@@ -864,6 +1081,8 @@ sealed class StreamSmashWindow : Form
         converting = false;
         audioLevel.Value = 0;
         previewing = false;
+        recording = false;
+        stopping = false;
         recordAfterPreview = false;
         if (wasCapture) preview.End();
         UpdateControls();

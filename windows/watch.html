@@ -1,1 +1,33 @@
-<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>Stream Smash | ライブ観戦</title><link rel="stylesheet" href="watch.css"><script src="watch.js" defer></script></head><body><main><header><span>STREAM SMASH</span><span id="state" role="status">配信を待っています</span></header><h1>ライブ観戦</h1><video id="screen" playsinline controls preload="none" aria-label="ライブ映像"></video><div class="actions"><button id="play" type="button">再生する</button><button id="edge" type="button" disabled>ライブに戻る</button><button id="sound" type="button" disabled>消音</button></div><p>ゲーム音はこのページから流れます。通話中に音が重なる場合は、ページだけ消音できます。LINE内で再生できない場合は、右上のメニューからSafariやChromeで開いてください。</p><noscript>視聴にはJavaScriptを有効にしてください。</noscript></main></body></html>
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Stream Smash | ライブ観戦</title>
+<link rel="stylesheet" href="watch.css">
+<script src="watch.js" defer></script>
+</head>
+<body>
+<main>
+  <header><strong>STREAM <i>SMASH</i></strong><span id="state" role="status">再生できます</span></header>
+  <section aria-label="ライブ観戦">
+    <video id="screen" playsinline controls preload="none" aria-label="ライブ映像"></video>
+    <div id="cover" aria-hidden="true">
+      <div class="mark"><span></span></div>
+      <b id="hint">LIVE VIEW</b>
+    </div>
+  </section>
+  <div class="actions">
+    <button id="play" type="button">再生する</button>
+    <button id="sound" type="button" disabled>ゲーム音</button>
+    <button id="edge" type="button" disabled>ライブに戻る</button>
+  </div>
+  <details><summary>通話しながら見るときは</summary>
+    <p>「消音」でゲーム音だけをオフにできます。映像が遅れてきたら「ライブに戻る」を押してください。</p>
+    <p>LINE 内で再生できない場合は、右上のメニューから Safari または Chrome で開いてください。</p>
+  </details>
+  <noscript>視聴にはJavaScriptを有効にしてください。</noscript>
+</main>
+</body></html>

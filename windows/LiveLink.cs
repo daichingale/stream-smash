@@ -14,6 +14,10 @@ sealed class LiveLink
     public readonly string Token;
     public readonly bool GameAudio;
     public readonly bool External;
+    public bool ShowQrOnReady;
+    public readonly bool Light;
+    public string VideoSize { get { return Light ? "960x540" : "1280x720"; } }
+    public string VideoKbps { get { return Light ? "950" : "1800"; } }
     volatile bool ready;
     volatile bool localReady;
     volatile bool pending;
@@ -22,11 +26,12 @@ sealed class LiveLink
     public bool AwaitingExternal { get { return External && localReady && !ready; } }
     public string Url { get { return origin + "/watch/" + Token + "/"; } }
 
-    public LiveLink(string origin, bool gameAudio)
+    public LiveLink(string origin, bool gameAudio, bool light = false)
     {
         External = !string.IsNullOrEmpty(origin);
         this.origin = External ? origin : "http://127.0.0.1:" + Port.ToString(CultureInfo.InvariantCulture);
         GameAudio = gameAudio;
+        Light = light;
         var bytes = new byte[32];
         using (var random = RandomNumberGenerator.Create()) random.GetBytes(bytes);
         Token = BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
@@ -92,7 +97,7 @@ sealed class LiveLink
     {
         using (var dialog = new Form { Text = "リンク配信", StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog, ShowInTaskbar = false, MaximizeBox = false, MinimizeBox = false,
-            ClientSize = new Size(550, 454), Font = new Font("Segoe UI", 10) })
+            ClientSize = new Size(550, Math.Min(560, Math.Max(340, SystemInformation.WorkingArea.Height - 90))), Font = new Font("Segoe UI", 10) })
         {
             var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(15), FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
             var address = new TextBox { Width = 485, Text = savedOrigin.Text, AccessibleName = "外部視聴用 HTTPS アドレス" };
@@ -113,6 +118,23 @@ sealed class LiveLink
                 ? "初回だけここから設定してください。空欄のままなら配信PCだけで試せます。"
                 : "保存済みのアドレスを使います。配信開始時に接続を確認します。",
                 AutoSize = true, MaximumSize = new Size(490, 0) };
+            var profile = new ComboBox { Width = 485, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "リンク配信の画質" };
+            profile.Items.AddRange(new object[] { "標準     720p  /  30 fps     映像 1.8 Mbps", "軽量     540p  /  30 fps     映像 0.95 Mbps" });
+            profile.SelectedIndex = 0;
+            var profileHint = new Label { AutoSize = true, MaximumSize = new Size(485, 0) };
+            EventHandler explain = (sender, args) => profileHint.Text = profile.SelectedIndex == 0
+                ? "画質を優先します。読み込みが遅いときは「軽量」をお試しください。"
+                : "通信量を抑えます。配信と同時に保存する録画も540pになります。";
+            profile.SelectedIndexChanged += explain;
+            explain(null, EventArgs.Empty);
+            var showQr = new CheckBox { Text = "視聴リンクの準備ができたらQRコードを表示", AutoSize = true };
+            EventHandler updateQr = (sender, args) => {
+                string origin;
+                showQr.Enabled = ValidOrigin(address.Text, out origin) && origin.Length > 0;
+                if (!showQr.Enabled) showQr.Checked = false;
+            };
+            address.TextChanged += updateQr;
+            updateQr(null, EventArgs.Empty);
             var confirm = new Button { Text = "リンク配信を開始", AutoSize = true };
             var cancel = new Button { Text = "キャンセル", DialogResult = DialogResult.Cancel, AutoSize = true };
             LiveLink selection = null;
@@ -148,18 +170,20 @@ sealed class LiveLink
                     "選択した機器の音が、そのまま配信に入ります。LINEやマイクの音を含まない、ゲーム専用の入力ですか？",
                     "ゲーム音の確認", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 if (game.Checked && !testTone && !windowMode) approvedAudio.Text = inputAudio;
-                selection = new LiveLink(origin, game.Checked);
+                selection = new LiveLink(origin, game.Checked, profile.SelectedIndex == 1) { ShowQrOnReady = showQr.Checked };
                 savedOrigin.Text = origin;
                 dialog.DialogResult = DialogResult.OK;
             };
             actions.Controls.AddRange(new Control[] { confirm, cancel });
-            flow.Controls.Add(new Label { Text = "LINEに貼る視聴リンクを作る", AutoSize = true, Font = new Font("Segoe UI Semibold", 15) });
-            flow.Controls.Add(new Label { Text = "720p / 30fps・映像 1.8 Mbps 目安。ゲーム音とLINE通話を分けられます。", AutoSize = true });
+            flow.Controls.Add(new Label { Text = "視聴リンクを作成", AutoSize = true, Font = new Font("Segoe UI Semibold", 15) });
+            flow.Controls.Add(profile);
+            flow.Controls.Add(profileHint);
             flow.Controls.Add(new Label { Text = "外部視聴用 HTTPS アドレス（未設定ならこのPCで試す）", AutoSize = true, Margin = new Padding(3, 12, 3, 2) });
             flow.Controls.Add(address);
             flow.Controls.Add(setup);
             flow.Controls.Add(setupState);
             flow.Controls.Add(new Label { Text = "リンクを知っている人は視聴できます。配信を止めると無効になります。", AutoSize = true, MaximumSize = new Size(485, 0) });
+            flow.Controls.Add(showQr);
             flow.Controls.Add(game);
             flow.Controls.Add(details);
             flow.Controls.Add(actions);
