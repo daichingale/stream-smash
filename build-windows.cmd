@@ -22,7 +22,7 @@ if not defined vsroot goto fail
 call "%vsroot%\VC\Auxiliary\Build\vcvars64.bat"
 if errorlevel 1 goto fail
 :native
-cl /nologo /std:c++17 /EHsc /O2 /MT /utf-8 /D_WIN32_WINNT=0x0A00 /I "%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt" /Fo:target\release\window_capture.obj /Fe:target\release\ss-window-capture.exe windows\native\window_capture.cpp /link d3d11.lib dxgi.lib windowsapp.lib user32.lib
+cl /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /D_WIN32_WINNT=0x0A00 /I "%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt" /Fo:target\release\window_capture.obj /Fe:target\release\ss-window-capture.exe windows\native\window_capture.cpp /link d3d11.lib dxgi.lib windowsapp.lib user32.lib
 if errorlevel 1 goto fail
 cl /nologo /std:c++17 /EHsc /O2 /MT /utf-8 /D_WIN32_WINNT=0x0A00 /Fo:target\release\game_audio.obj /Fe:target\release\ss-game-audio.exe windows\native\game_audio.cpp /link mmdevapi.lib ole32.lib
 if errorlevel 1 goto fail
