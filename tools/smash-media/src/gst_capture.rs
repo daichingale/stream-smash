@@ -368,6 +368,7 @@ impl Pipeline {
         let mut audio = false;
         let mut timed = false;
         match &session.input {
+            Input::Window { .. } => return Err("Game window capture uses FFmpeg".into()),
             Input::TestPattern => {
                 timed = true;
                 let video_count = sample_count(session.seconds, u64::from(fps))?;

@@ -47,11 +47,17 @@ jobs:
           }
           python tests/live_link.py target/release/stream-smash.exe
           if ($LASTEXITCODE -ne 0) { throw 'Live link capture test failed' }
+      - name: Reject invalid window and audio selections
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python tests/window_guards.py target/release
+          if ($LASTEXITCODE -ne 0) { throw 'Window capture guard tests failed' }
       - name: Package the verified build
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Compress-Archive -Path target/release/StreamSmash.exe,target/release/stream-smash.exe,target/release/smash-media.exe,README.md,LICENSE -DestinationPath Stream-Smash-Windows-x64.zip
+          Compress-Archive -Path target/release/StreamSmash.exe,target/release/stream-smash.exe,target/release/smash-media.exe,target/release/ss-window-capture.exe,target/release/ss-game-audio.exe,README.md,LICENSE -DestinationPath Stream-Smash-Windows-x64.zip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Stream-Smash-Windows-x64

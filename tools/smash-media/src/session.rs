@@ -20,6 +20,7 @@ use crate::{
     markers::{Marker, MarkerSheet},
     stream,
     video::{Encoder, Quality},
+    window_input,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -27,6 +28,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 pub enum Input {
     TestPattern,
     DirectShow(String, Option<String>),
+    Window { hwnd: u64, pid: u32, audio: bool },
     File(PathBuf),
 }
 
@@ -227,10 +229,15 @@ impl Session {
             if options.game_audio
                 && !matches!(
                     &self.input,
-                    Input::DirectShow(_, Some(_)) | Input::TestPattern
+                    Input::DirectShow(_, Some(_))
+                        | Input::TestPattern
+                        | Input::Window { audio: true, .. }
                 )
             {
-                return Err("Game audio needs an explicitly selected DirectShow device".into());
+                return Err(
+                    "Game audio needs an explicitly selected DirectShow device or game window"
+                        .into(),
+                );
             }
             if !ffmpeg()
                 .arg("-version")
@@ -242,9 +249,26 @@ impl Session {
             {
                 return Err("FFmpeg is required for live links".into());
             }
-        } else if crate::MediaBackend::use_gstreamer(backend)? {
+        } else if !matches!(&self.input, Input::Window { .. })
+            && crate::MediaBackend::use_gstreamer(backend)?
+        {
             return crate::gst_capture::run(self);
         }
+        if matches!(&self.input, Input::Window { .. }) {
+            if width > 2560 || height > 1440 || self.fps > 60 {
+                return Err("Game window capture supports up to 2560x1440 and 60 fps".into());
+            }
+        }
+        let window = match &self.input {
+            Input::Window { hwnd, pid, audio } => Some(window_input::Feeds::start(
+                *hwnd,
+                *pid,
+                self.size,
+                self.fps,
+                *audio && !self.preview_only,
+            )?),
+            _ => None,
+        };
         if self.preview_only {
             if !has_preview {
                 return Err("Preview requires --preview-image or --preview-port".into());
@@ -255,7 +279,7 @@ impl Session {
             let mut command = ffmpeg();
             command.args(["-hide_banner", "-loglevel", "warning", "-nostats", "-n"]);
             self.limit_filters(&mut command);
-            self.add_input(&mut command, false)?;
+            self.add_input(&mut command, false, window.as_ref())?;
             if composited {
                 self.add_composition(&mut command, overlay.as_deref(), false, true)?;
             }
@@ -286,7 +310,7 @@ impl Session {
             "pipe:1",
         ]);
         self.limit_filters(&mut command);
-        let audio_map = self.add_input(&mut command, true)?;
+        let audio_map = self.add_input(&mut command, true, window.as_ref())?;
         if composited {
             self.add_composition(&mut command, overlay.as_deref(), true, has_preview)?;
         }
@@ -434,6 +458,10 @@ impl Session {
         let done = AtomicBool::new(false);
         let finalized = AtomicBool::new(false);
         let result = thread::scope(|scope| {
+            if let Some(window) = &window {
+                let done = &done;
+                scope.spawn(move || window.stop_on_source_end(done));
+            }
             let diagnostics = scope.spawn(|| {
                 let mut peaks = AudioPeaks::default();
                 let mut meter_samples = 0;
@@ -503,7 +531,7 @@ impl Session {
 
     fn needs_scaling(&self) -> bool {
         match self.input {
-            Input::TestPattern => false,
+            Input::TestPattern | Input::Window { .. } => false,
             Input::DirectShow(..) => self.directshow_size() != Some(self.size),
             Input::File(_) => true,
         }
@@ -525,7 +553,11 @@ impl Session {
         preview: bool,
     ) -> Result<()> {
         let (width, height) = self.size;
-        let mut index = if recording && matches!(self.input, Input::TestPattern) {
+        let mut index = if recording
+            && matches!(
+                self.input,
+                Input::TestPattern | Input::Window { audio: true, .. }
+            ) {
             2
         } else {
             1
@@ -644,8 +676,18 @@ impl Session {
             .arg(path.expect("JPEG preview path"));
     }
 
-    fn add_input(&self, command: &mut Command, with_audio: bool) -> Result<&'static str> {
+    fn add_input(
+        &self,
+        command: &mut Command,
+        with_audio: bool,
+        window: Option<&window_input::Feeds>,
+    ) -> Result<&'static str> {
         match &self.input {
+            Input::Window { .. } => {
+                return Ok(window
+                    .ok_or("Game window feed not started")?
+                    .add_inputs(command, self.size, self.fps));
+            }
             Input::TestPattern => {
                 let (width, height) = self.size;
                 let video = format!("testsrc2=size={width}x{height}:rate={}", self.fps);
