@@ -92,6 +92,12 @@ with tempfile.TemporaryDirectory(prefix="stream-smash live ") as tmp:
     with fixture(folder) as (process, base):
         root = base + "/watch/" + token + "/"
         files = wait_for_segments(root, process)
+        # The Windows listener is nonblocking, but an accepted viewer can
+        # legitimately wait before sending its first HTTP request bytes.
+        with socket.create_connection(("127.0.0.1", int(base.rsplit(":", 1)[1])), timeout=3) as slow:
+            time.sleep(.20)
+            slow.sendall((f"GET /watch/{token}/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").encode("ascii"))
+            assert slow.recv(1024).startswith(b"HTTP/1.1 200 OK"), "slow-start viewer was dropped"
         html = fetch(root).decode()
         assert "playsinline controls" in html and "watch.js" in html
         assert b"MediaSource" in fetch(root + "watch.js")

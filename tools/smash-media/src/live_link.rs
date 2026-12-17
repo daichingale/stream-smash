@@ -173,6 +173,9 @@ fn byte_range(value: &str, len: usize) -> Option<(usize, usize)> {
 }
 
 fn handle(mut socket: TcpStream, prefix: &str, dir: &Path, running: &AtomicBool) -> io::Result<()> {
+    // Winsock accept inherits the nonblocking listener mode. The client may
+    // send its first HTTP bytes after accept, so explicitly restore blocking.
+    socket.set_nonblocking(false)?;
     socket.set_nodelay(true)?;
     socket.set_read_timeout(Some(Duration::from_secs(1)))?;
     socket.set_write_timeout(Some(Duration::from_secs(5)))?;
