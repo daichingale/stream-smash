@@ -1,7 +1,7 @@
 use std::{
     fs,
     io::{self, Read, Write},
-    net::{Ipv4Addr, TcpListener, TcpStream},
+    net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -140,15 +140,15 @@ fn respond(
     extra: &str,
     body: &[u8],
 ) -> io::Result<()> {
-    write!(
-        socket,
+    let header = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: private, no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nX-Robots-Tag: noindex, nofollow\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\nConnection: close\r\n{extra}\r\n",
         body.len()
-    )?;
+    );
+    socket.write_all(header.as_bytes())?;
     if !head {
         socket.write_all(body)?;
     }
-    Ok(())
+    socket.shutdown(Shutdown::Write)
 }
 
 fn segment(name: &str) -> bool {
@@ -173,8 +173,9 @@ fn byte_range(value: &str, len: usize) -> Option<(usize, usize)> {
 }
 
 fn handle(mut socket: TcpStream, prefix: &str, dir: &Path, running: &AtomicBool) -> io::Result<()> {
-    socket.set_read_timeout(Some(Duration::from_millis(600)))?;
-    socket.set_write_timeout(Some(Duration::from_secs(3)))?;
+    socket.set_nodelay(true)?;
+    socket.set_read_timeout(Some(Duration::from_secs(1)))?;
+    socket.set_write_timeout(Some(Duration::from_secs(5)))?;
     let mut bytes = [0u8; 8192];
     let mut len = 0;
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -238,12 +239,31 @@ fn handle(mut socket: TcpStream, prefix: &str, dir: &Path, running: &AtomicBool)
     if let Some(body) = static_body {
         return response(&mut socket, head, "200 OK", mime, body);
     }
-    let file = match fs::File::open(dir.join(asset)) {
-        Ok(file) if file.metadata()?.is_file() => file,
-        _ => return not_found(&mut socket),
+    let path = dir.join(asset);
+    let mut data = None;
+    for attempt in 0..3 {
+        let read = || -> io::Result<Vec<u8>> {
+            let file = fs::File::open(&path)?;
+            if !file.metadata()?.is_file() {
+                return Err(io::Error::new(io::ErrorKind::NotFound, "Not a file"));
+            }
+            let mut body = Vec::new();
+            file.take(MAX_FILE + 1).read_to_end(&mut body)?;
+            Ok(body)
+        };
+        match read() {
+            Ok(body) => {
+                data = Some(body);
+                break;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+            Err(_) if attempt < 2 => thread::sleep(Duration::from_millis(35)),
+            Err(_) => break,
+        }
+    }
+    let Some(body) = data else {
+        return not_found(&mut socket);
     };
-    let mut body = Vec::new();
-    file.take(MAX_FILE + 1).read_to_end(&mut body)?;
     if body.is_empty() || body.len() as u64 > MAX_FILE || !running.load(Ordering::Acquire) {
         return not_found(&mut socket);
     }

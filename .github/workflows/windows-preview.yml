@@ -28,7 +28,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Preview test compilation failed' }
           & target\preview-visibility.exe
           if ($LASTEXITCODE -ne 0) { throw 'Preview test failed' }
-      - name: Check link capture and muted output
+      - name: Check link capture with and without game audio
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'

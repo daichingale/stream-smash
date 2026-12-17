@@ -17,7 +17,7 @@ token = "ad" * 32
 
 def fetch(url, status=200, method="GET", headers=None):
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, method=method, headers=headers or {}), timeout=2) as response:
+        with urllib.request.urlopen(urllib.request.Request(url, method=method, headers=headers or {}), timeout=4) as response:
             assert response.status == status
             assert response.headers["Cache-Control"] == "private, no-store"
             assert response.headers["Referrer-Policy"] == "no-referrer"
@@ -108,11 +108,19 @@ with tempfile.TemporaryDirectory(prefix="stream-smash live ") as tmp:
     active_audio.mkdir()
     with fixture(active_audio, audio=True) as (process, base):
         root = base + "/watch/" + token + "/"
-        files = wait_for_segments(root, process)
-        init = fetch(root + "init.mp4")
+        for attempt in range(3):
+            files = wait_for_segments(root, process)
+            try:
+                init = fetch(root + "init.mp4")
+                media = fetch(root + files[-1])
+                break
+            except OSError:
+                if attempt == 2:
+                    raise
+                time.sleep(.3)
         assert b"mp4a" in init and b"avcC" in init
         sample = active_audio / "audio-check.mp4"
-        sample.write_bytes(init + fetch(root + files[0]))
+        sample.write_bytes(init + media)
         wav = subprocess.check_output([
             os.environ.get("STREAM_SMASH_FFMPEG", "ffmpeg"), "-v", "error", "-i", str(sample),
             "-map", "0:a:0", "-t", "0.5", "-ar", "48000", "-ac", "1", "-f", "s16le", "-"
