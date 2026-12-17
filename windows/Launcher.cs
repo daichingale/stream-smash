@@ -213,7 +213,7 @@ sealed class StreamSmashWindow : Form
         previewButton.Click += (sender, args) => StartCapture(true);
         shareWindow.Click += (sender, args) => OpenShareWindow();
         linkStart.Click += (sender, args) => {
-            pendingLink = LiveLink.Configure(this, liveOrigin, liveApprovedAudio, mode.SelectedIndex == 1 ? audio.Text.Trim() : "");
+            pendingLink = LiveLink.Configure(this, liveOrigin, liveApprovedAudio, mode.SelectedIndex == 1 ? audio.Text.Trim() : "", mode.SelectedIndex == 0);
             if (pendingLink == null) return;
             RememberSettings();
             StartCapture(false);
@@ -273,7 +273,16 @@ sealed class StreamSmashWindow : Form
         };
         UpdateControls();
         timer.Start();
-        resourceTimer.Tick += (sender, args) => { UpdateUsage(); PublishMobile(); if (liveLink != null && !stopping) { liveLink.Probe(); linkCopy.Enabled = liveLink.Ready; } };
+        resourceTimer.Tick += (sender, args) => {
+            UpdateUsage();
+            PublishMobile();
+            if (liveLink == null || stopping) return;
+            liveLink.Probe();
+            if (liveLink.Ready && !linkCopy.Enabled)
+                clipStatus.Text = liveLink.External ? "HTTPSで視聴リンクに接続できました。" : "このPCで視聴リンクを試せます。";
+            else if (liveLink.AwaitingExternal) clipStatus.Text = "映像は準備済み。外部視聴のHTTPSを確認中…";
+            linkCopy.Enabled = liveLink.Ready;
+        };
         UpdateUsage();
         resourceTimer.Start();
     }
