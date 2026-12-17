@@ -25,6 +25,8 @@ sealed class PreviewPane : Panel
     Bitmap frame;
     readonly Stopwatch displayClock = new Stopwatch();
     int displayed, scheduled;
+    readonly System.Windows.Forms.Timer hiddenPoll = new System.Windows.Forms.Timer();
+    volatile bool polling;
     int mobileRequested;
     volatile byte[] mobileImage;
     readonly Stopwatch mobileClock = Stopwatch.StartNew();
@@ -45,11 +47,20 @@ sealed class PreviewPane : Panel
             Caption("解像度", resolution), resolution, Caption("fps", fps), fps,
             Caption("拡縮品質", quality), quality
         });
+        var settingsToggle = new Button { Text = "表示設定", AutoSize = true };
+        actions.Controls.Add(settingsToggle);
+        settings.Visible = false;
+        settingsToggle.Click += (sender, args) => {
+            settings.Visible = !settings.Visible;
+            settingsToggle.Text = settings.Visible ? "設定を隠す" : "表示設定";
+        };
         Controls.Add(dock);
         Controls.Add(state);
         Controls.Add(settings);
         Controls.Add(actions);
         dock.Controls.Add(picture);
+        picture.Paint += PaintIdle;
+        hiddenPoll.Tick += (sender, args) => ReadFrame();
         detach.Click += (sender, args) => {
             if (floating != null) floating.Close();
             else Detach();
@@ -57,6 +68,21 @@ sealed class PreviewPane : Panel
         topmost.CheckedChanged += (sender, args) => {
             if (floating != null) floating.TopMost = topmost.Checked;
         };
+    }
+
+    void PaintIdle(object sender, PaintEventArgs args)
+    {
+        if (picture.Image != null || frame != null || picture.Height < 92) return;
+        int x = picture.Width / 2, y = picture.Height / 2 - 14;
+        var g = args.Graphics;
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using (var pen = new Pen(Color.FromArgb(58, 80, 98), 2))
+        using (var fill = new SolidBrush(StudioColors.Mint)) {
+            g.DrawEllipse(pen, x - 22, y - 22, 44, 44);
+            g.FillPolygon(fill, new[] { new Point(x - 5, y - 9), new Point(x + 9, y), new Point(x - 5, y + 9) });
+        }
+        TextRenderer.DrawText(g, "プレビュー待機中", Font, new Rectangle(0, y + 26, picture.Width, 24),
+            Color.FromArgb(188, 207, 222), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 
     static Label Caption(string title, Control field)
@@ -144,6 +170,7 @@ sealed class PreviewPane : Panel
         End();
         var dimensions = resolution.Text.Split('x');
         int width = int.Parse(dimensions[0]), height = int.Parse(dimensions[1]);
+        hiddenPoll.Interval = Math.Max(100, 1000 / (int)fps.Value);
         feed = new PreviewFeed(width, height, QueueFrame);
         frame = new Bitmap(width, height, PixelFormat.Format24bppRgb);
         displayed = 0;
@@ -153,7 +180,8 @@ sealed class PreviewPane : Panel
 
     void QueueFrame()
     {
-        if (Interlocked.Exchange(ref scheduled, 1) != 0) return;
+        // Keep draining the socket, but skip cross-thread UI work for hidden frames.
+        if (polling || Interlocked.Exchange(ref scheduled, 1) != 0) return;
         try {
             BeginInvoke((MethodInvoker)delegate {
                 Interlocked.Exchange(ref scheduled, 0);
@@ -183,6 +211,13 @@ sealed class PreviewPane : Panel
         if (feed == null) return;
         bool mainVisible = IsShowing(picture);
         bool sharingVisible = IsShowing(sharePicture);
+        // Poll only while hidden so a restore or mobile request can use the
+        // latest buffered frame even if no further network data arrives.
+        bool hidden = !mainVisible && !sharingVisible && !feed.Disconnected;
+        if (polling != hidden) {
+            polling = hidden;
+            hiddenPoll.Enabled = hidden;
+        }
         bool mobileDue = NeedsMobileFrame();
         if ((mainVisible || sharingVisible || mobileDue) && feed.ReadLatest(frame)) {
             if (mainVisible) {
@@ -228,6 +263,8 @@ sealed class PreviewPane : Panel
 
     public void End()
     {
+        hiddenPoll.Stop();
+        polling = false;
         if (feed != null) feed.Dispose();
         feed = null;
         picture.Image = null;
@@ -254,6 +291,7 @@ sealed class PreviewPane : Panel
     {
         if (disposing) {
             End();
+            hiddenPoll.Dispose();
             if (floating != null) floating.Close();
             if (sharing != null) sharing.Close();
         }
