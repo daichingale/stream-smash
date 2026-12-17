@@ -503,6 +503,7 @@ sealed class StreamSmashWindow : Form
         string text = stopping ? "停止処理中" : liveLink != null ?
             (liveLink.Ready ? (liveLink.External ? "●  リンク配信中" : "●  PC内配信") : "リンク準備中") :
             recording ? "●  録画中" : previewing ? "プレビュー中" : exporting ? "書き出し中" : engine != null ? "検索中" : "待機中";
+        if (liveLink != null && !stopping) text += liveLink.Light ? "  540p" : "  720p";
         if (session.Text == text) return;
         session.Text = text;
         session.BackColor = recording && !stopping ? Color.FromArgb(170, 39, 68) : Color.FromArgb(38, 58, 81);
@@ -850,9 +851,9 @@ sealed class StreamSmashWindow : Form
         string[] encoders = { "auto", "cpu", "amd", "nvidia", "intel" };
         string[] qualities = { "fast", "balanced", "detail", "detail", "fast", "balanced", "balanced" };
         var args = new List<string> {
-            onlyPreview ? "preview" : "record", "--size", link == null ? resolution.Text.Trim() : "1280x720",
+            onlyPreview ? "preview" : "record", "--size", link == null ? resolution.Text.Trim() : link.VideoSize,
             "--fps", link == null ? fps.Value.ToString() : "30",
-            "--output-dir", folder.Text.Trim(), "--bitrate", link == null ? bitrate.Value.ToString() : "1800",
+            "--output-dir", folder.Text.Trim(), "--bitrate", link == null ? bitrate.Value.ToString() : link.VideoKbps,
             "--encoder", encoders[encoderChoice.SelectedIndex], "--quality", link == null ? qualities[videoPreset.SelectedIndex] : "fast"
         };
         switch (mode.SelectedIndex) {

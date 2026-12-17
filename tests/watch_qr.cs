@@ -21,10 +21,11 @@ class WatchQrTest
         }
         try { PairingQr.Draw(new string('a', 368)); throw new Exception("overflow"); }
         catch (ArgumentException) {}
-        using (var app = (Form)Activator.CreateInstance(typeof(StreamSmashWindow), true)) {
+        using (var app = new StreamSmashWindow(false)) {
             Action update = () => app.GetType().GetMethod("UpdateLinkActions", Flags).Invoke(app, null);
             var button = (Button)Field(app, "linkQr");
             var local = new LiveLink("", false);
+            Require(local.VideoSize == "1280x720" && local.VideoKbps == "1800");
             Set(local, "ready", true);
             Set(app, "liveLink", local);
             update();
@@ -33,15 +34,17 @@ class WatchQrTest
             timer.Tick += (sender, args) => {
                 timer.Stop();
                 var dialog = Application.OpenForms[Application.OpenForms.Count - 1];
-                foreach (Control c in dialog.Controls[0].Controls)
+                foreach (Control c in dialog.Controls[0].Controls) {
+                    if (c is ComboBox && c.AccessibleName == "リンク配信の画質") ((ComboBox)c).SelectedIndex = 1;
                     if (c is CheckBox && c.Text.Contains("QR")) ((CheckBox)c).Checked = true;
+                }
                 dialog.AcceptButton.PerformClick();
             };
             timer.Start();
             var link = LiveLink.Configure(app, new TextBox { Text = "https://stream.example.org:10000" },
                 new TextBox(), "", true, false, false);
             timer.Dispose();
-            Require(link.External && link.ShowQrOnReady);
+            Require(link.External && link.ShowQrOnReady && link.VideoSize == "960x540" && link.VideoKbps == "950");
             Set(app, "liveLink", link);
             update();
             Require(!button.Enabled && Field(app, "qrWindow") == null);
