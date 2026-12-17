@@ -15,16 +15,33 @@ import urllib.request
 engine = Path(sys.argv[1]).resolve()
 token = "ad" * 32
 
+# Exercise the real loopback HTTP path, not runner/user proxy settings.
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+transient_resets = 0
+
 def fetch(url, status=200, method="GET", headers=None):
-    try:
-        with urllib.request.urlopen(urllib.request.Request(url, method=method, headers=headers or {}), timeout=4) as response:
-            assert response.status == status
-            assert response.headers["Cache-Control"] == "private, no-store"
-            assert response.headers["Referrer-Policy"] == "no-referrer"
-            return response.read()
-    except urllib.error.HTTPError as e:
-        assert e.code == status, (url, e.code, status)
-        return e.read()
+    global transient_resets
+    request = urllib.request.Request(url, method=method, headers=headers or {})
+    for attempt in range(4):
+        try:
+            with opener.open(request, timeout=4) as response:
+                assert response.status == status
+                assert response.headers["Cache-Control"] == "private, no-store"
+                assert response.headers["Referrer-Policy"] == "no-referrer"
+                return response.read()
+        except urllib.error.HTTPError as e:
+            assert e.code == status, (url, e.code, status)
+            return e.read()
+        except OSError as error:
+            # Hosted Windows occasionally aborts a loopback connection before
+            # delivering headers. Retry an idempotent probe, as the player does.
+            underlying = getattr(error, "reason", error)
+            if os.name != "nt" or getattr(underlying, "winerror", None) not in {10053, 10054} or attempt == 3:
+                raise
+            transient_resets += 1
+            if transient_resets > 8:
+                raise RuntimeError("Too many loopback resets; the live response is unstable") from error
+            time.sleep(.10)
 
 @contextlib.contextmanager
 def fixture(folder, audio=False):
@@ -139,3 +156,5 @@ with tempfile.TemporaryDirectory(prefix="stream-smash live ") as tmp:
     ], env={**os.environ, "STREAM_SMASH_LINK_TOKEN": token}, capture_output=True, text=True, timeout=4)
     assert result.returncode != 0 and "explicitly selected DirectShow" in result.stderr
 print("Live link: real fMP4, silent fallback, audible game-only synthetic tone, MKV audio kept, two viewers, access and stop verified")
+if transient_resets:
+    print(f"Recovered from {transient_resets} Windows loopback reset(s)")
