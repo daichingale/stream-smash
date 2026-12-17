@@ -71,12 +71,19 @@ try {
       document.querySelector("video").addEventListener("playing",()=>window.firstPlay ??= Math.round(performance.now()-t));
       document.querySelector('#play').click();
     })()`);
+    assert(await evaluate("document.querySelector('#cover').classList.contains('busy')"));
+    assert(await evaluate("document.documentElement.scrollWidth <= innerWidth"));
     return evaluate;
   };
   const viewers = await Promise.all([tab()]);
   for (let i=0; i<75; i++) {
     const result = await Promise.all(viewers.map(e => e(`(()=>{const v=document.querySelector("video"); return {startupMs:window.firstPlay,t:v.currentTime, width:v.videoWidth, muted:v.muted, paused:v.paused, state:document.querySelector("#state").textContent, soundDisabled:document.querySelector("#sound").disabled, error:v.error?.message}})()`)));
     if (result.every(r => r.width === 640 && r.t > 0 && !r.muted && !r.paused && r.soundDisabled !== game)) {
+      for (const view of viewers) {
+        assert(await view("document.querySelector('#cover').hidden"));
+        assert(await view("document.querySelector('#play').click(); document.querySelector('video').paused"));
+        assert(await view("document.querySelector('#play').click(); !document.querySelector('video').paused"));
+      }
       if (game) {
         for (const view of viewers) {
           assert(await view("(()=>{document.querySelector('#sound').click(); return document.querySelector('video').muted})()"));

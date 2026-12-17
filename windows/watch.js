@@ -4,9 +4,15 @@ const video = document.querySelector("#screen"), state = document.querySelector(
       sound = document.querySelector("#sound");
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 let started = false, hasAudio = false;
-function report(message) { state.textContent = message; }
+const cover = document.querySelector("#cover"), hint = document.querySelector("#hint");
+function report(message, busy = false) {
+    if (state.textContent !== message) state.textContent = message;
+    cover.hidden = !busy;
+    cover.classList.toggle("busy", busy);
+    if (busy) hint.textContent = message;
+}
 function soundLabel() {
-    sound.textContent = video.muted ? "ゲーム音をオン" : "消音";
+    sound.textContent = !hasAudio ? "音声なし" : video.muted ? "音をオン" : "消音";
     sound.disabled = !hasAudio;
 }
 video.defaultMuted = video.muted = false;
@@ -17,11 +23,17 @@ edge.addEventListener("click", () => {
     if (r.length) video.currentTime = Math.max(r.start(r.length - 1), r.end(r.length - 1) - 1.5);
     video.play().catch(() => {});
 });
-video.addEventListener("playing", () => { report("ライブ配信中"); edge.disabled = false; play.textContent = "再生する"; });
-video.addEventListener("waiting", () => { if (started) report("映像を受信しています…"); });
-video.addEventListener("stalled", () => { if (started) report("接続を待っています…"); });
+video.addEventListener("playing", () => { report("ライブ配信中"); edge.disabled = false; play.textContent = "一時停止"; });
+video.addEventListener("pause", () => {
+    if (started && !video.ended && !video.error) {
+        play.textContent = "再生する";
+        report("一時停止中");
+    }
+});
+video.addEventListener("waiting", () => { if (started && !video.paused) report("映像を受信中", true); });
+video.addEventListener("stalled", () => { if (started && !video.paused && video.readyState < 3) report("再接続中", true); });
 video.addEventListener("ended", () => report("配信が終了しました"));
-video.addEventListener("error", () => { if (started) report("再生できません。SafariやChromeで開き直してください"); });
+video.addEventListener("error", () => { if (started) { play.textContent = "再読み込み"; report("再生できません。SafariやChromeをお試しください"); } });
 async function fetchAsset(name) {
     if (!/^(live\.m3u8|init\.mp4|seg[0-9]{9,12}\.m4s)$/.test(name)) throw Error("Invalid asset");
     const ctrl = new AbortController();
@@ -62,6 +74,7 @@ async function watch() {
     if (!native && !window.MediaSource) {
         report("このブラウザーでは再生できません。SafariやChromeをお試しください");
         started = false;
+        play.textContent = "再試行";
         return;
     }
     // Start playback inside the user's click; mobile browsers may require that
@@ -78,7 +91,7 @@ async function watch() {
     }
     void video.play().catch(() => false);
     let manifest, init, mime;
-    for (;;) {
+    for (let retries = 0;; retries++) {
         try {
             // Native HLS already requests the playlist. Only inspect the audio track.
             [manifest, init] = await Promise.all([
@@ -86,16 +99,22 @@ async function watch() {
             ]);
             mime = codec(init);
             break;
-        } catch (_) { report("配信を待っています…"); await wait(1300); }
+        } catch (error) {
+            if (native && video.readyState >= 2) return;
+            if (retries >= 5) throw error;
+            if (!video.paused) report("配信を待っています", true);
+            await wait(Math.min(2500, 400 * (retries + 1)));
+        }
     }
     if (native) {
         if (video.error) video.load();
-        if (video.paused) video.play().catch(() => { report("再生ボタンを押してください"); });
+        if (video.paused) report("再生ボタンを押してください");
         return;
     }
     if (!MediaSource.isTypeSupported(mime)) {
         report("このブラウザーでは再生できません。SafariやChromeをお試しください");
         started = false;
+        play.textContent = "再試行";
         return;
     }
     await opened;
@@ -113,11 +132,9 @@ async function watch() {
             // One independent segment is enough to decode the first frame.
             // Keep a second segment in reserve on slower connections.
             if (resetPosition) pending = pending.slice(-2);
-            const first = pending.length > 1 && resetPosition && (!video.paused || !playingRequested)
-                ? fetchAsset(pending[1].name).catch(() => null) : null;
+            // Avoid sharing the first fragment's bandwidth with the second.
             if (!video.paused || !playingRequested) for (const part of pending) {
-                const bytes = first && part === pending[1]
-                    ? (await first || await fetchAsset(part.name)) : await fetchAsset(part.name);
+                const bytes = await fetchAsset(part.name);
                 if (video.currentTime > 18 && buffer.buffered.length && buffer.buffered.start(0) < video.currentTime - 16)
                     await append(buffer, null, video.currentTime - 12);
                 await append(buffer, bytes, 0);
@@ -128,23 +145,32 @@ async function watch() {
                     resetPosition = false;
                     if (!playingRequested) {
                         playingRequested = true;
-                        video.play().catch(() => report("再生ボタンを押してください"));
+                        if (video.paused) report("再生ボタンを押してください");
                     }
                 }
             }
-        } catch (_) { report("映像を再接続しています…"); }
+        } catch (_) { if (!video.paused && video.readyState < 3) report("再接続中", true); }
         // Include network time in the polling interval.
         await wait(Math.max(100, 950 - (performance.now() - cycle)));
         try { manifest = await fetchAsset("live.m3u8"); missing = 0; }
         catch (_) {
-            if (++missing >= 4) report("配信が終了したか、接続が切れました");
+            if (++missing >= 4) {
+                report("配信が終了したか、接続が切れました");
+                await wait(Math.min(5000, missing * 500));
+            }
             manifest = "";
         }
     }
 }
 play.addEventListener("click", () => {
-    if (started) { video.play().catch(() => {}); return; }
+    if (started) {
+        if (video.error || video.ended) { location.reload(); return; }
+        if (video.paused) video.play().catch(() => report("再生ボタンを押してください"));
+        else video.pause();
+        return;
+    }
     started = true;
-    report("接続中…");
-    void watch().catch(() => { started = false; report("再生できません。もう一度お試しください"); });
+    play.textContent = "一時停止";
+    report("接続中", true);
+    void watch().catch(() => { started = false; play.textContent = "再試行"; report("再生できません。もう一度お試しください"); });
 });
