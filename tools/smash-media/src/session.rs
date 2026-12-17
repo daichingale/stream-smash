@@ -16,6 +16,7 @@ use std::{
 
 use crate::{
     highlight::{AudioPeaks, Highlights, Request},
+    live_link,
     markers::{Marker, MarkerSheet},
     stream,
     video::{Encoder, Quality},
@@ -102,6 +103,7 @@ pub struct Session {
     pub fps: u16,
     pub seconds: Option<u64>,
     pub stream: bool,
+    pub live: Option<live_link::Options>,
     pub highlight_seconds: Option<u16>,
     pub audio_peaks: bool,
     pub audio_meter: bool,
@@ -131,6 +133,7 @@ impl Default for Session {
             fps: 60,
             seconds: None,
             stream: false,
+            live: None,
             highlight_seconds: None,
             audio_peaks: false,
             audio_meter: false,
@@ -214,7 +217,32 @@ impl Session {
         }) {
             return Err("Preview image must be a new file in an existing directory".into());
         }
-        if crate::MediaBackend::use_gstreamer(backend)? {
+        if let Some(options) = &self.live {
+            if self.preview_only || self.stream {
+                return Err("A live link requires recording without RTMP".into());
+            }
+            if width > 1280 || height > 720 || self.fps > 30 || self.bitrate > 2500 {
+                return Err("Live link limit: 1280x720, 30 fps, 2500 kbps".into());
+            }
+            if options.game_audio
+                && !matches!(
+                    &self.input,
+                    Input::DirectShow(_, Some(_)) | Input::TestPattern
+                )
+            {
+                return Err("Game audio needs an explicitly selected DirectShow device".into());
+            }
+            if !ffmpeg()
+                .arg("-version")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+            {
+                return Err("FFmpeg is required for live links".into());
+            }
+        } else if crate::MediaBackend::use_gstreamer(backend)? {
             return crate::gst_capture::run(self);
         }
         if self.preview_only {
@@ -318,7 +346,12 @@ impl Session {
         } else {
             None
         };
-        if relay.is_some() || highlights.is_some() {
+        let link = self
+            .live
+            .as_ref()
+            .map(|options| live_link::Live::start(&output_dir, &name, options))
+            .transpose()?;
+        if relay.is_some() || highlights.is_some() || link.is_some() {
             let mut output = format!("[f=matroska:onfail=abort]{name}");
             if let Some((address, _)) = relay {
                 output.push_str(&format!(
@@ -327,6 +360,9 @@ impl Session {
             }
             if let Some(ref highlights) = highlights {
                 output.push_str(&highlights.output());
+            }
+            if let (Some(link), Some(options)) = (&link, &self.live) {
+                output.push_str(&link.output(options.game_audio));
             }
             command.args(["-f", "tee", &output]);
         } else {

@@ -61,6 +61,8 @@ pub fn run(program: &str, mut args: impl Iterator<Item = String>) -> Result<(), 
             };
             let mut input = None;
             let mut audio = None;
+            let mut link_port = None;
+            let mut link_game_audio = false;
             let mut backend = None;
             while let Some(flag) = args.next() {
                 let mut value = || {
@@ -115,6 +117,14 @@ pub fn run(program: &str, mut args: impl Iterator<Item = String>) -> Result<(), 
                     }
                     "--seconds" => {
                         session.seconds = Some(value()?.parse()?);
+                        None
+                    }
+                    "--live-link-port" => {
+                        link_port = Some(value()?.parse()?);
+                        None
+                    }
+                    "--live-link-game-audio" => {
+                        link_game_audio = true;
                         None
                     }
                     "--stream" => {
@@ -197,6 +207,11 @@ pub fn run(program: &str, mut args: impl Iterator<Item = String>) -> Result<(), 
                 (None, _) => return Err("Choose --video-device, --input, or --test-pattern".into()),
                 _ => return Err("--audio-device requires --video-device".into()),
             };
+            if let Some(port) = link_port {
+                session.live = Some(crate::live_link::Options::from_env(port, link_game_audio)?);
+            } else if link_game_audio {
+                return Err("--live-link-game-audio requires --live-link-port".into());
+            }
             session.run(backend)?;
         }
         _ => return Err(format!("Unknown command. See {program} --help.").into()),
@@ -221,6 +236,9 @@ pub fn print_help(program: &str) {
          convert INPUT OUTPUT [--copy]   Convert a video or audio file\n\
          interpolate INPUT OUTPUT.mp4   Double the frame rate with RIFE AI\n\
          short OUTPUT.mp4 RECORDING.mkv ...   Compile markers and audio highlights\n\
+         --live-link-port PORT hosts a read-only link on loopback. FFmpeg only.\n\
+         Set STREAM_SMASH_LINK_TOKEN to a fresh 64-digit lowercase hexadecimal key.\n\
+         Link audio is off unless --live-link-game-audio uses a separate capture device or the test tone.\n\
          Add --preview-image PATH to record for a live JPEG preview.\n\n\
          While recording, enter mark moment / mark knockout / mark match-end to write a CSV marker.\n\n\
          --preview-port PORT sends fixed-size BGRA frames to a loopback reader.\n\n\
