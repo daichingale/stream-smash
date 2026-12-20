@@ -47,7 +47,21 @@ class StudioTest
                 Require(pages[3].Visible, "Restore failed");
             }
             Require(((ComboBox)Get(app, "mode")).SelectedIndex == 0, "Synthetic only");
-            ((Button)Get(app, "previewButton")).PerformClick();
+            nav[0].PerformClick();
+            var effects = (Button)app.Controls.Find("effectsToggle", true)[0];
+            var overlay = (TextBox)Get(app, "overlay");
+            Require(!overlay.Visible, "Unexpected expanded effects");
+            effects.PerformClick();
+            Require(overlay.Visible, "Effects did not expand");
+            effects.PerformClick();
+            Require(!overlay.Visible, "Effects did not collapse");
+            var mode = (ComboBox)Get(app, "mode");
+            mode.SelectedIndex = 2;
+            Require(((Button)Get(app, "browse")).Visible, "Video selector missing");
+            mode.SelectedIndex = 0;
+            var picture = (PictureBox)Get(Get(app, "preview"), "picture");
+            typeof(Control).GetMethod("OnMouseClick", Private).Invoke(picture,
+                new object[] { new MouseEventArgs(MouseButtons.Left, 1, 30, 30, 0) });
             var poll = (Timer)Get(app, "timer");
             Require(poll.Enabled, "Engine polling disabled");
             var stop = (Button)Get(app, "stop");
@@ -62,7 +76,19 @@ class StudioTest
             answer.Tick += (s, e) => {
                 answer.Stop();
                 var dialog = Application.OpenForms[Application.OpenForms.Count - 1];
-                if (!accept) dialog.CancelButton.PerformClick();
+                if (!accept) {
+                    if (Environment.GetEnvironmentVariable("SS_TEST_RENDER") == "1") {
+                        using (var bitmap = new Bitmap(dialog.Width, dialog.Height)) {
+                            dialog.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size));
+                            bitmap.Save("target/link-dialog.png", System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                    }
+                    dialog.ClientSize = new Size(480, 340);
+                    dialog.PerformLayout();
+                    var confirm = (Button)dialog.AcceptButton;
+                    Require(dialog.ClientRectangle.Contains(dialog.RectangleToClient(confirm.RectangleToScreen(confirm.ClientRectangle))), "Start out of view");
+                    dialog.CancelButton.PerformClick();
+                }
                 else {
                     foreach (Control c in dialog.Controls[0].Controls)
                         if (c is ComboBox && c.AccessibleName == "リンク配信の画質") ((ComboBox)c).SelectedIndex = 1;

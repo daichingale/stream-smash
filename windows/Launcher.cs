@@ -177,7 +177,8 @@ sealed class StreamSmashWindow : Form
             // different session if the preview ended or the remote took over.
             var previous = engine;
             var chosenLink = LiveLink.Configure(this, liveOrigin, liveApprovedAudio, mode.SelectedIndex == 1 ? audio.Text.Trim() : "",
-                mode.SelectedIndex == 0, mode.SelectedIndex == 3, gameAudio.Checked);
+                mode.SelectedIndex == 0, mode.SelectedIndex == 3, gameAudio.Checked,
+                overlay.TextLength > 0, !string.IsNullOrWhiteSpace(cameraUrl.Text));
             if (chosenLink == null || closing || stopping || engine != previous) return;
             if (useSettings) RememberSettings();
             pendingLink = chosenLink;
@@ -552,24 +553,45 @@ sealed class StreamSmashWindow : Form
         input.Controls.Add(inputs, 1, 2);
         AddField(input, 3, "音声", soundInputs);
         AddWide(input, 4, Actions(devices, browse, refreshWindows));
-        var testInfo = new Label { Text = "テスト用の映像と合成音を使います。", AutoSize = true, Margin = new Padding(3, 7, 3, 7) };
         AddField(input, 5, "キャプチャー解像度", captureResolution);
         AddField(input, 6, "録画・配信音量 (%)", volume);
-        AddWide(input, 7, Section("02    画面の合成"));
-        AddField(input, 8, "オーバーレイ PNG", overlay);
-        AddWide(input, 9, Actions(chooseOverlay, clearOverlay));
-        AddField(input, 10, "不透明度 (%)", opacity);
-        AddField(input, 11, "サブカメラ URL", cameraUrl);
-        AddWide(input, 12, Section("03    プレビュー"));
-        AddWide(input, 13, livePreview);
-        input.Controls.Add(testInfo, 0, 14);
-        input.SetColumnSpan(testInfo, 2);
+        var inputHint = new Label { AutoSize = true, Dock = DockStyle.Fill, Padding = new Padding(12, 10, 12, 10),
+            BackColor = Color.FromArgb(224, 245, 241), Margin = new Padding(3, 9, 3, 6), Tag = "section" };
+        AddWide(input, 7, inputHint);
+        AddWide(input, 8, Section("02    プレビュー"));
+        AddWide(input, 9, livePreview);
+        var effects = new Button { Name = "effectsToggle", Height = 39, Dock = DockStyle.Top,
+            TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(3, 18, 3, 6) };
+        AddWide(input, 10, effects);
+        AddField(input, 11, "オーバーレイ PNG", overlay);
+        AddWide(input, 12, Actions(chooseOverlay, clearOverlay));
+        AddField(input, 13, "不透明度 (%)", opacity);
+        AddField(input, 14, "サブカメラ URL", cameraUrl);
+        var effectFields = input.Controls.Cast<Control>().Where(c => input.GetRow(c) >= 11).ToArray();
+        bool expanded = false;
+        Action showEffects = () => {
+            input.SuspendLayout();
+            foreach (Control c in effectFields) c.Visible = expanded;
+            bool active = overlay.TextLength > 0 || !string.IsNullOrWhiteSpace(cameraUrl.Text);
+            effects.Text = (expanded ? "−    " : "＋    ") + "画面の合成" + (active ? "    •  設定あり" : "    PNG / サブカメラ");
+            input.ResumeLayout(true);
+        };
+        effects.Click += (sender, args) => { expanded = !expanded; showEffects(); };
+        overlay.TextChanged += (sender, args) => showEffects();
+        cameraUrl.TextChanged += (sender, args) => showEffects();
+        showEffects();
+        var audioLabel = input.GetControlFromPosition(0, 3);
+        var captureLabel = input.GetControlFromPosition(0, 5);
         Action updateInputs = () => {
             bool capture = mode.SelectedIndex == 1, test = mode.SelectedIndex == 0;
-            testInfo.Visible = test;
+            inputHint.Text = test ? "テスト映像と合成音を使います。合成設定も反映されます。" :
+                capture ? "映像と音声の機器を選んでください。通話中はゲーム専用の音声入力を推奨します。" :
+                mode.SelectedIndex == 2 ? "「動画を選ぶ」から再生するファイルを指定してください。" :
+                "ゲーム画面を選んでください。別のアプリでの通話音声は取り込みません。";
+            preview.InputLabel = mode.Text;
             videoLabel.Visible = inputs.Visible = !test;
-            soundInputs.Visible = input.GetControlFromPosition(0, 3).Visible = capture || mode.SelectedIndex == 3;
-            captureResolution.Visible = input.GetControlFromPosition(0, 5).Visible = capture;
+            soundInputs.Visible = audioLabel.Visible = capture || mode.SelectedIndex == 3;
+            captureResolution.Visible = captureLabel.Visible = capture;
         };
         mode.SelectedIndexChanged += (sender, args) => updateInputs();
         updateInputs();
@@ -609,14 +631,49 @@ sealed class StreamSmashWindow : Form
         right.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         for (int i = 1; i < 6; i++) right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         right.Controls.Add(preview, 0, 0);
-        var transport = Actions(previewButton, start, linkStart, stop, linkCopy, linkQr);
+        var transport = new TableLayoutPanel { Dock = DockStyle.Top, Margin = new Padding(3), RowCount = 1 };
+        var commands = new[] { previewButton, start, linkStart, stop, linkCopy, linkQr };
+        foreach (Button command in commands) {
+            command.AutoSize = false;
+            command.AutoEllipsis = true;
+            command.Dock = DockStyle.Fill;
+            command.Margin = new Padding(3);
+            transport.Controls.Add(command);
+        }
+        int previousColumns = 0;
+        Action arrange = () => {
+            int count = right.Width >= 762 ? 6 : 3;
+            if (count == previousColumns) return;
+            previousColumns = count;
+            transport.SuspendLayout();
+            transport.ColumnStyles.Clear();
+            transport.RowStyles.Clear();
+            transport.ColumnCount = count;
+            transport.RowCount = commands.Length / count;
+            transport.Height = 12 + transport.RowCount * 48;
+            for (int i = 0; i < count; i++) transport.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / count));
+            for (int i = 0; i < transport.RowCount; i++) transport.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / transport.RowCount));
+            for (int i = 0; i < commands.Length; i++) transport.SetCellPosition(commands[i], new TableLayoutPanelCellPosition(i % count, i / count));
+            transport.ResumeLayout(true);
+        };
+        right.SizeChanged += (sender, args) => arrange();
+        arrange();
+        linkCopy.Text = "リンクをコピー";
+        linkCopy.AccessibleName = "視聴リンクをコピー";
+        linkQr.Text = "視聴QR";
+        stop.EnabledChanged += (sender, args) => {
+            stop.BackColor = stop.Enabled ? Color.FromArgb(176, 36, 64) : Color.White;
+            stop.ForeColor = stop.Enabled ? Color.White : StudioColors.Ink;
+        };
         transport.Padding = new Padding(5);
         transport.BackColor = StudioColors.Panel;
         right.Controls.Add(transport, 0, 1);
         audioLevel.AccessibleName = "録画・配信音声レベル";
         audioLevel.Margin = new Padding(3, 8, 3, 3);
         audioLevel.Height = 16;
-        right.Controls.Add(Actions(save, markers, shareWindow, phone, new Label { Text = "音量", AutoSize = true, Margin = new Padding(8, 7, 0, 0) }, audioLevel), 0, 2);
+        var meter = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+        meter.Controls.AddRange(new Control[] { new Label { Text = "音量", AutoSize = true, Margin = new Padding(8, 7, 0, 0) }, audioLevel });
+        right.Controls.Add(Actions(save, markers, shareWindow, phone, meter), 0, 2);
         right.Controls.Add(status, 0, 3);
         right.Controls.Add(clipStatus, 0, 4);
         right.Controls.Add(encoderStatus, 0, 5);
@@ -662,7 +719,22 @@ sealed class StreamSmashWindow : Form
         brand.ForeColor = Color.White;
         resourceUsage.ForeColor = Color.FromArgb(190, 209, 230);
         StudioColors.Primary(linkStart);
+        linkStart.EnabledChanged += (sender, args) => linkStart.BackColor = linkStart.Enabled ? StudioColors.Accent : StudioColors.Background;
         start.ForeColor = StudioColors.Accent;
+        previewButton.BackColor = Color.FromArgb(223, 242, 241);
+        previewButton.FlatAppearance.BorderColor = Color.FromArgb(161, 211, 205);
+        foreach (var command in new[] { linkCopy, linkQr, save, markers, stop }) {
+            Action style = () => {
+                if (command == stop && command.Enabled) return;
+                command.BackColor = command.Enabled ? Color.White : StudioColors.Background;
+                command.FlatAppearance.BorderColor = command.Enabled ? Color.FromArgb(167, 189, 205) : StudioColors.Background;
+            };
+            command.EnabledChanged += (sender, args) => style();
+            style();
+        }
+        preview.StartRequested += () => { if (previewButton.Enabled) previewButton.PerformClick(); };
+        previewButton.EnabledChanged += (sender, args) => preview.CanStart = previewButton.Enabled;
+        preview.CanStart = previewButton.Enabled;
         stop.ForeColor = Color.FromArgb(171, 27, 55);
         focus.Click += (sender, args) => ToggleFocus();
         SelectPage(0);

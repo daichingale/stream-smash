@@ -17,7 +17,7 @@ sealed class PreviewPane : Panel
     readonly ComboBox resolution = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100 };
     readonly NumericUpDown fps = new NumericUpDown { Minimum = 1, Maximum = 60, Value = 30, Width = 57 };
     readonly ComboBox quality = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 92 };
-    readonly Label state = new Label { Text = "入力を選び、プレビュー開始を押してください。", Dock = DockStyle.Bottom, Height = 30 };
+    readonly Label state = new Label { Text = "プレビューで映像を確認してから「リンク配信」に進めます。", Dock = DockStyle.Bottom, Height = 30 };
     Form floating;
     Form sharing;
     PictureBox sharePicture;
@@ -60,6 +60,9 @@ sealed class PreviewPane : Panel
         Controls.Add(actions);
         dock.Controls.Add(picture);
         picture.Paint += PaintIdle;
+        picture.MouseClick += (sender, args) => {
+            if (args.Button == MouseButtons.Left && canStart && frame == null && StartRequested != null) StartRequested();
+        };
         hiddenPoll.Tick += (sender, args) => ReadFrame();
         detach.Click += (sender, args) => {
             if (floating != null) floating.Close();
@@ -70,19 +73,52 @@ sealed class PreviewPane : Panel
         };
     }
 
+    public event Action StartRequested;
+    string inputLabel = "";
+    bool canStart;
+    public string InputLabel { set { inputLabel = value; picture.Invalidate(); } }
+    public bool CanStart {
+        set {
+            canStart = value;
+            picture.Cursor = value ? Cursors.Hand : Cursors.Default;
+            picture.Invalidate();
+        }
+    }
+
     void PaintIdle(object sender, PaintEventArgs args)
     {
-        if (picture.Image != null || frame != null || picture.Height < 92) return;
-        int x = picture.Width / 2, y = picture.Height / 2 - 14;
+        if (picture.Image != null || frame != null || picture.Height < 60 || picture.Width < 100) return;
         var g = args.Graphics;
-        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using (var pen = new Pen(Color.FromArgb(58, 80, 98), 2))
+        int w = picture.Width, h = picture.Height, x = w / 2, y = h / 2;
+        using (var bg = new System.Drawing.Drawing2D.LinearGradientBrush(picture.ClientRectangle,
+            Color.FromArgb(15, 37, 54), Color.FromArgb(9, 16, 31), 35f))
+        using (var grid = new Pen(Color.FromArgb(13, 139, 218, 226)))
+        using (var ring = new Pen(Color.FromArgb(69, 127, 135), 2))
         using (var fill = new SolidBrush(StudioColors.Mint)) {
-            g.DrawEllipse(pen, x - 22, y - 22, 44, 44);
-            g.FillPolygon(fill, new[] { new Point(x - 5, y - 9), new Point(x + 9, y), new Point(x - 5, y + 9) });
+            g.FillRectangle(bg, picture.ClientRectangle);
+            for (int i = x % 44; i < w; i += 44) g.DrawLine(grid, i, 0, i, h);
+            for (int i = y % 44; i < h; i += 44) g.DrawLine(grid, 0, i, w, i);
+            if (h >= 170) {
+                for (int i = 0; i < 4; i++) {
+                    int cx = (i % 2 == 0 ? 20 : w - 20), cy = i < 2 ? 20 : h - 20;
+                    g.DrawLine(ring, cx, cy, cx + (cx < x ? 18 : -18), cy);
+                    g.DrawLine(ring, cx, cy, cx, cy + (cy < y ? 18 : -18));
+                }
+            }
+            if (canStart && h >= 120) {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                int top = y - 48;
+                g.DrawEllipse(ring, x - 30, top, 60, 60);
+                g.FillEllipse(fill, x - 24, top + 6, 48, 48);
+                g.FillPolygon(Brushes.MidnightBlue, new[] { new Point(x - 6, top + 20), new Point(x + 10, top + 30), new Point(x - 6, top + 40) });
+                y += 27;
+            }
         }
-        TextRenderer.DrawText(g, "プレビュー待機中", Font, new Rectangle(0, y + 26, picture.Width, 24),
-            Color.FromArgb(188, 207, 222), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        var flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
+        TextRenderer.DrawText(g, canStart ? "クリックしてプレビュー" : "プレビュー停止中", Font,
+            new Rectangle(0, y - 12, w, 24), Color.White, flags);
+        if (h >= 170) TextRenderer.DrawText(g, inputLabel, Font,
+            new Rectangle(0, y + 12, w, 24), StudioColors.Mint, flags);
     }
 
     static Label Caption(string title, Control field)
@@ -272,7 +308,7 @@ sealed class PreviewPane : Panel
         if (frame != null) frame.Dispose();
         frame = null;
         ClearMobile();
-        state.Text = "入力を選び、プレビュー開始を押してください。";
+        state.Text = "プレビューで映像を確認してから「リンク配信」に進めます。";
     }
 
     public byte[] MobileImage()
