@@ -12,12 +12,13 @@ sealed class PreviewPane : Panel
         BackColor = Color.FromArgb(16, 19, 25), Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom
     };
     readonly Panel dock = new Panel { Dock = DockStyle.Fill };
+    readonly Button saveFrame = new Button { Text = "PNG保存", AccessibleName = "プレビューの静止画をPNGで保存", AutoSize = true, Enabled = false };
     readonly Button detach = new Button { Text = "別ウィンドウ", AutoSize = true };
     readonly CheckBox topmost = new CheckBox { Text = "最前面", AutoSize = true, Enabled = false, Padding = new Padding(4) };
     readonly ComboBox resolution = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100 };
     readonly NumericUpDown fps = new NumericUpDown { Minimum = 1, Maximum = 60, Value = 30, Width = 57 };
     readonly ComboBox quality = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 92 };
-    readonly Label state = new Label { Text = "入力を選び、プレビュー開始を押してください。", Dock = DockStyle.Bottom, Height = 30 };
+    readonly Label state = new Label { Text = "プレビューで映像を確認してから「リンク配信」に進めます。", Dock = DockStyle.Bottom, Height = 30 };
     Form floating;
     Form sharing;
     PictureBox sharePicture;
@@ -25,6 +26,8 @@ sealed class PreviewPane : Panel
     Bitmap frame;
     readonly Stopwatch displayClock = new Stopwatch();
     int displayed, scheduled;
+    readonly System.Windows.Forms.Timer hiddenPoll = new System.Windows.Forms.Timer();
+    volatile bool polling;
     int mobileRequested;
     volatile byte[] mobileImage;
     readonly Stopwatch mobileClock = Stopwatch.StartNew();
@@ -45,11 +48,25 @@ sealed class PreviewPane : Panel
             Caption("解像度", resolution), resolution, Caption("fps", fps), fps,
             Caption("拡縮品質", quality), quality
         });
+        var settingsToggle = new Button { Text = "表示設定", AutoSize = true };
+        actions.Controls.Add(settingsToggle);
+        actions.Controls.Add(saveFrame);
+        saveFrame.Click += (sender, args) => SaveFrame();
+        settings.Visible = false;
+        settingsToggle.Click += (sender, args) => {
+            settings.Visible = !settings.Visible;
+            settingsToggle.Text = settings.Visible ? "設定を隠す" : "表示設定";
+        };
         Controls.Add(dock);
         Controls.Add(state);
         Controls.Add(settings);
         Controls.Add(actions);
         dock.Controls.Add(picture);
+        picture.Paint += PaintIdle;
+        picture.MouseClick += (sender, args) => {
+            if (args.Button == MouseButtons.Left && canStart && frame == null && StartRequested != null) StartRequested();
+        };
+        hiddenPoll.Tick += (sender, args) => ReadFrame();
         detach.Click += (sender, args) => {
             if (floating != null) floating.Close();
             else Detach();
@@ -57,6 +74,54 @@ sealed class PreviewPane : Panel
         topmost.CheckedChanged += (sender, args) => {
             if (floating != null) floating.TopMost = topmost.Checked;
         };
+    }
+
+    public event Action StartRequested;
+    string inputLabel = "";
+    bool canStart;
+    public string InputLabel { set { inputLabel = value; picture.Invalidate(); } }
+    public bool CanStart {
+        set {
+            canStart = value;
+            picture.Cursor = value ? Cursors.Hand : Cursors.Default;
+            picture.Invalidate();
+        }
+    }
+
+    void PaintIdle(object sender, PaintEventArgs args)
+    {
+        if (picture.Image != null || frame != null || picture.Height < 60 || picture.Width < 100) return;
+        var g = args.Graphics;
+        int w = picture.Width, h = picture.Height, x = w / 2, y = h / 2;
+        using (var bg = new System.Drawing.Drawing2D.LinearGradientBrush(picture.ClientRectangle,
+            Color.FromArgb(15, 37, 54), Color.FromArgb(9, 16, 31), 35f))
+        using (var grid = new Pen(Color.FromArgb(13, 139, 218, 226)))
+        using (var ring = new Pen(Color.FromArgb(69, 127, 135), 2))
+        using (var fill = new SolidBrush(StudioColors.Mint)) {
+            g.FillRectangle(bg, picture.ClientRectangle);
+            for (int i = x % 44; i < w; i += 44) g.DrawLine(grid, i, 0, i, h);
+            for (int i = y % 44; i < h; i += 44) g.DrawLine(grid, 0, i, w, i);
+            if (h >= 170) {
+                for (int i = 0; i < 4; i++) {
+                    int cx = (i % 2 == 0 ? 20 : w - 20), cy = i < 2 ? 20 : h - 20;
+                    g.DrawLine(ring, cx, cy, cx + (cx < x ? 18 : -18), cy);
+                    g.DrawLine(ring, cx, cy, cx, cy + (cy < y ? 18 : -18));
+                }
+            }
+            if (canStart && h >= 120) {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                int top = y - 48;
+                g.DrawEllipse(ring, x - 30, top, 60, 60);
+                g.FillEllipse(fill, x - 24, top + 6, 48, 48);
+                g.FillPolygon(Brushes.MidnightBlue, new[] { new Point(x - 6, top + 20), new Point(x + 10, top + 30), new Point(x - 6, top + 40) });
+                y += 27;
+            }
+        }
+        var flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
+        TextRenderer.DrawText(g, canStart ? "クリックしてプレビュー" : "プレビュー停止中", Font,
+            new Rectangle(0, y - 12, w, 24), Color.White, flags);
+        if (h >= 170) TextRenderer.DrawText(g, inputLabel, Font,
+            new Rectangle(0, y + 12, w, 24), StudioColors.Mint, flags);
     }
 
     static Label Caption(string title, Control field)
@@ -92,6 +157,34 @@ sealed class PreviewPane : Panel
         if (values.TryGetValue("monitorResolution", out value) && resolution.Items.Contains(value)) resolution.SelectedItem = value;
         if (values.TryGetValue("monitorQuality", out value) && quality.Items.Contains(value)) quality.SelectedItem = value;
         if (values.TryGetValue("monitorFps", out value) && int.TryParse(value, out rate) && rate >= 1 && rate <= 60) fps.Value = rate;
+    }
+
+    internal Bitmap ClonePreviewFrame()
+    {
+        return picture.Image == null ? null : (Bitmap)picture.Image.Clone();
+    }
+
+    void SaveFrame()
+    {
+        // Freeze only on click. The feed keeps updating while the dialog is open.
+        using (var snapshot = ClonePreviewFrame()) {
+            if (snapshot == null) return;
+            using (var dialog = new SaveFileDialog {
+                Title = "プレビューの静止画を保存", Filter = "PNG 画像 (*.png)|*.png",
+                DefaultExt = "png", OverwritePrompt = true, RestoreDirectory = true,
+                FileName = "StreamSmash-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".png"
+            }) {
+                if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
+                try {
+                    snapshot.Save(dialog.FileName, ImageFormat.Png);
+                } catch (Exception error) {
+                    if (!(error is System.IO.IOException || error is UnauthorizedAccessException
+                        || error is System.Runtime.InteropServices.ExternalException || error is ArgumentException)) throw;
+                    MessageBox.Show(FindForm(), "画像を保存できませんでした。別の保存先を選んでください。",
+                        "PNG保存", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+        }
     }
 
     void Detach()
@@ -144,6 +237,7 @@ sealed class PreviewPane : Panel
         End();
         var dimensions = resolution.Text.Split('x');
         int width = int.Parse(dimensions[0]), height = int.Parse(dimensions[1]);
+        hiddenPoll.Interval = Math.Max(100, 1000 / (int)fps.Value);
         feed = new PreviewFeed(width, height, QueueFrame);
         frame = new Bitmap(width, height, PixelFormat.Format24bppRgb);
         displayed = 0;
@@ -153,7 +247,8 @@ sealed class PreviewPane : Panel
 
     void QueueFrame()
     {
-        if (Interlocked.Exchange(ref scheduled, 1) != 0) return;
+        // Keep draining the socket, but skip cross-thread UI work for hidden frames.
+        if (polling || Interlocked.Exchange(ref scheduled, 1) != 0) return;
         try {
             BeginInvoke((MethodInvoker)delegate {
                 Interlocked.Exchange(ref scheduled, 0);
@@ -183,10 +278,20 @@ sealed class PreviewPane : Panel
         if (feed == null) return;
         bool mainVisible = IsShowing(picture);
         bool sharingVisible = IsShowing(sharePicture);
+        // Poll only while hidden so a restore or mobile request can use the
+        // latest buffered frame even if no further network data arrives.
+        bool hidden = !mainVisible && !sharingVisible && !feed.Disconnected;
+        if (polling != hidden) {
+            polling = hidden;
+            hiddenPoll.Enabled = hidden;
+        }
         bool mobileDue = NeedsMobileFrame();
         if ((mainVisible || sharingVisible || mobileDue) && feed.ReadLatest(frame)) {
             if (mainVisible) {
-                if (picture.Image == null) picture.Image = frame;
+                if (picture.Image == null) {
+                    picture.Image = frame;
+                    saveFrame.Enabled = true;
+                }
                 picture.Invalidate();
             }
             if (sharingVisible) {
@@ -228,14 +333,17 @@ sealed class PreviewPane : Panel
 
     public void End()
     {
+        hiddenPoll.Stop();
+        polling = false;
         if (feed != null) feed.Dispose();
         feed = null;
+        saveFrame.Enabled = false;
         picture.Image = null;
         if (sharePicture != null) sharePicture.Image = null;
         if (frame != null) frame.Dispose();
         frame = null;
         ClearMobile();
-        state.Text = "入力を選び、プレビュー開始を押してください。";
+        state.Text = "プレビューで映像を確認してから「リンク配信」に進めます。";
     }
 
     public byte[] MobileImage()
@@ -254,6 +362,7 @@ sealed class PreviewPane : Panel
     {
         if (disposing) {
             End();
+            hiddenPoll.Dispose();
             if (floating != null) floating.Close();
             if (sharing != null) sharing.Close();
         }

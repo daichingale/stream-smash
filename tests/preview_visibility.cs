@@ -64,7 +64,14 @@ static class PreviewVisibilityTest
             Pump(400);
             if (pixel() != 40) throw new Exception("Hidden preview copied a frame without any consumer.");
 
+            if (!Field<bool>(pane, "polling")) throw new Exception("Hidden preview still driven by frame callbacks.");
+            var queue = (Action)Delegate.CreateDelegate(typeof(Action), pane, "QueueFrame");
+            for (int i = 0; i < 60; i++) queue();
+            if (Field<int>(pane, "scheduled") != 0) throw new Exception("Hidden frames posted UI work.");
+
             pane.ShowShareWindow();
+            Until(() => pixel() == 59 && !Field<bool>(pane, "polling"),
+                "Sharing did not pick up the buffered frame before the next packet.");
             WriteFrame(client, 85);
             Until(() => pixel() == 85, "Independent share window did not receive frames while the main window was minimized.");
             var sharePicture = Field<PictureBox>(pane, "sharePicture");
@@ -81,10 +88,18 @@ static class PreviewVisibilityTest
             if (pixel() != 105) throw new Exception("Mobile preview was updated without another request.");
 
             host.WindowState = FormWindowState.Normal;
-            Pump(120);
+            Until(() => pixel() == 125 && !Field<bool>(pane, "polling"),
+                "Restoring did not display the buffered frame.");
             WriteFrame(client, 150);
             Until(() => pixel() == 150, "Preview did not resume after restoring the main window.");
-            Console.WriteLine("Hidden preview skips ten full-frame bitmap copies; sharing, mobile thumbnails and restoration remain active.");
+            host.WindowState = FormWindowState.Minimized;
+            Pump(120);
+            WriteFrame(client, 180);
+            Until(() => Field<bool>(pane, "polling"), "Hidden polling did not restart.");
+            pane.End();
+            if (Field<System.Windows.Forms.Timer>(pane, "hiddenPoll").Enabled)
+                throw new Exception("Polling continued after stopping the preview.");
+            Console.WriteLine("Skipped 60 hidden UI callbacks. Sharing, mobile thumbnails, restore and stop passed.");
         }
     }
 }
