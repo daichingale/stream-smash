@@ -59,6 +59,22 @@ class StudioTest
             mode.SelectedIndex = 2;
             Require(((Button)Get(app, "browse")).Visible, "Video selector missing");
             mode.SelectedIndex = 0;
+            var limit = (NumericUpDown)Get(app, "stopMinutes");
+            Require(limit.Value == 0, "Default timer");
+            nav[1].PerformClick();
+            var capacity = (Label)Get(app, "capacity");
+            var diskWait = System.Diagnostics.Stopwatch.StartNew();
+            while (capacity.Text.Contains("確認中") && diskWait.ElapsedMilliseconds < 3000) {
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(20);
+            }
+            Require(!capacity.Text.Contains("確認中"), "Capacity probe timed out");
+            Console.WriteLine(capacity.Text.Contains("GiB") ? "Local capacity estimate available" : "Unsupported drive fallback");
+            limit.Value = 10;
+            ((Button)Get(app, "cancelLimit")).PerformClick();
+            Require(limit.Value == 0, "Timer cancel");
+            limit.Value = 1;
+            nav[0].PerformClick();
             var picture = (PictureBox)Get(Get(app, "preview"), "picture");
             typeof(Control).GetMethod("OnMouseClick", Private).Invoke(picture,
                 new object[] { new MouseEventArgs(MouseButtons.Left, 1, 30, 30, 0) });
@@ -67,7 +83,16 @@ class StudioTest
             var stop = (Button)Get(app, "stop");
             var clock = System.Diagnostics.Stopwatch.StartNew();
             while (clock.ElapsedMilliseconds < 1800) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
-            Require(stop.Enabled, "Preview stopped unexpectedly");
+            Require(stop.Enabled && limit.Value == 1, "Preview should preserve timer");
+            var pane = (PreviewPane)Get(app, "preview");
+            using (var snapshot = pane.ClonePreviewFrame()) {
+                Require(snapshot != null, "Missing frame");
+                using (var stream = new System.IO.MemoryStream()) {
+                    snapshot.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                    stream.Position = 0;
+                    using (var png = new Bitmap(stream)) Require(png.Size == snapshot.Size, "Snapshot mismatch");
+                }
+            }
             var link = (Button)Get(app, "linkStart");
             Require(link.Enabled, "Link disabled during preview");
             var answer = new Timer { Interval = 120 };
@@ -115,10 +140,18 @@ class StudioTest
             }
             answer.Dispose();
             clock.Restart();
-            stop.PerformClick();
+            if (folder == null) stop.PerformClick();
+            else {
+                Require((TimeSpan)Get(app, "duration") == TimeSpan.FromMinutes(1), "Timer was not armed");
+                app.GetType().GetField("duration", Private).SetValue(app, TimeSpan.FromMilliseconds(1));
+            }
             while (poll.Enabled && clock.ElapsedMilliseconds < 12000) { Application.DoEvents(); System.Threading.Thread.Sleep(20); }
             Require(!poll.Enabled && !stop.Enabled, "Preview cleanup");
+            if (folder != null) Require(limit.Value == 0, "Timer not reset");
+            else limit.Value = 0;
+            Require(pane.ClonePreviewFrame() == null, "Stale snapshot");
             Require(((Label)Get(app,"session")).Text == "待機中", "Idle state not restored");
+            Console.WriteLine("PNG roundtrip and timer checks passed");
             if (folder != null && System.IO.Directory.Exists(folder)) {
                 foreach (string path in System.IO.Directory.GetFiles(folder, "StreamSmash-*.mkv"))
                     System.IO.File.Delete(path);

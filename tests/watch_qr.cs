@@ -52,6 +52,13 @@ class WatchQrTest
             update();
             var window = (Form)Field(app, "qrWindow");
             Require(window.Visible && button.Enabled);
+            bool copied = false;
+            app.CopyQrImage = image => {
+                image.Save(Path.Combine(dir, "copy.png"), System.Drawing.Imaging.ImageFormat.Png);
+                copied = true;
+            };
+            ((Button)window.Controls.Find("copyQrImage", true)[0]).PerformClick();
+            Require(copied);
             foreach (Control c in window.Controls)
                 if (c is PictureBox) ((PictureBox)c).Image.Save(Path.Combine(dir, "watch.png"), System.Drawing.Imaging.ImageFormat.Png);
             File.WriteAllText(Path.Combine(dir, "watch.txt"), link.Url);

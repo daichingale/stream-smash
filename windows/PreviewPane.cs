@@ -12,6 +12,7 @@ sealed class PreviewPane : Panel
         BackColor = Color.FromArgb(16, 19, 25), Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom
     };
     readonly Panel dock = new Panel { Dock = DockStyle.Fill };
+    readonly Button saveFrame = new Button { Text = "PNG保存", AccessibleName = "プレビューの静止画をPNGで保存", AutoSize = true, Enabled = false };
     readonly Button detach = new Button { Text = "別ウィンドウ", AutoSize = true };
     readonly CheckBox topmost = new CheckBox { Text = "最前面", AutoSize = true, Enabled = false, Padding = new Padding(4) };
     readonly ComboBox resolution = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100 };
@@ -49,6 +50,8 @@ sealed class PreviewPane : Panel
         });
         var settingsToggle = new Button { Text = "表示設定", AutoSize = true };
         actions.Controls.Add(settingsToggle);
+        actions.Controls.Add(saveFrame);
+        saveFrame.Click += (sender, args) => SaveFrame();
         settings.Visible = false;
         settingsToggle.Click += (sender, args) => {
             settings.Visible = !settings.Visible;
@@ -156,6 +159,34 @@ sealed class PreviewPane : Panel
         if (values.TryGetValue("monitorFps", out value) && int.TryParse(value, out rate) && rate >= 1 && rate <= 60) fps.Value = rate;
     }
 
+    internal Bitmap ClonePreviewFrame()
+    {
+        return picture.Image == null ? null : (Bitmap)picture.Image.Clone();
+    }
+
+    void SaveFrame()
+    {
+        // Freeze only on click. The feed keeps updating while the dialog is open.
+        using (var snapshot = ClonePreviewFrame()) {
+            if (snapshot == null) return;
+            using (var dialog = new SaveFileDialog {
+                Title = "プレビューの静止画を保存", Filter = "PNG 画像 (*.png)|*.png",
+                DefaultExt = "png", OverwritePrompt = true, RestoreDirectory = true,
+                FileName = "StreamSmash-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".png"
+            }) {
+                if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
+                try {
+                    snapshot.Save(dialog.FileName, ImageFormat.Png);
+                } catch (Exception error) {
+                    if (!(error is System.IO.IOException || error is UnauthorizedAccessException
+                        || error is System.Runtime.InteropServices.ExternalException || error is ArgumentException)) throw;
+                    MessageBox.Show(FindForm(), "画像を保存できませんでした。別の保存先を選んでください。",
+                        "PNG保存", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+        }
+    }
+
     void Detach()
     {
         floating = new Form {
@@ -257,7 +288,10 @@ sealed class PreviewPane : Panel
         bool mobileDue = NeedsMobileFrame();
         if ((mainVisible || sharingVisible || mobileDue) && feed.ReadLatest(frame)) {
             if (mainVisible) {
-                if (picture.Image == null) picture.Image = frame;
+                if (picture.Image == null) {
+                    picture.Image = frame;
+                    saveFrame.Enabled = true;
+                }
                 picture.Invalidate();
             }
             if (sharingVisible) {
@@ -303,6 +337,7 @@ sealed class PreviewPane : Panel
         polling = false;
         if (feed != null) feed.Dispose();
         feed = null;
+        saveFrame.Enabled = false;
         picture.Image = null;
         if (sharePicture != null) sharePicture.Image = null;
         if (frame != null) frame.Dispose();

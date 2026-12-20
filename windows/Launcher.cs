@@ -61,6 +61,7 @@ sealed class StreamSmashWindow : Form
     readonly Button linkStart = new Button { Text = "リンク配信", AutoSize = true };
     readonly Button linkQr = new Button { Text = "視聴QR", AutoSize = true, Enabled = false };
     Form qrWindow;
+    internal Action<Image> CopyQrImage = Clipboard.SetImage;
     readonly Button linkCopy = new Button { Text = "視聴リンクをコピー", AutoSize = true, Enabled = false };
     LiveLink pendingLink, liveLink;
     readonly Button phone = new Button { Text = "スマホリモコン", AutoSize = true };
@@ -238,6 +239,8 @@ sealed class StreamSmashWindow : Form
         UpdateControls();
         // Poll the engine queue only when there is an engine or mobile remote.
         resourceTimer.Tick += (sender, args) => {
+            CheckDuration();
+            if (DateTime.UtcNow >= nextCapacity && pages[1].Visible && WindowState != FormWindowState.Minimized) CheckCapacity();
             if (WindowState != FormWindowState.Minimized || mobile != null) UpdateUsage();
             PublishMobile();
             if (liveLink == null || stopping) return;
@@ -253,6 +256,7 @@ sealed class StreamSmashWindow : Form
 
     protected override bool ProcessCmdKey(ref Message message, Keys key)
     {
+        if (key == (Keys.Control | Keys.Shift | Keys.O)) { OpenRecordingFolder(); return true; }
         if (key == Keys.F6) { ToggleFocus(); return true; }
         int tab = (int)(key & Keys.KeyCode) - (int)Keys.D1;
         if ((key & Keys.Modifiers) == Keys.Control && tab >= 0 && tab < pages.Length) {
@@ -469,6 +473,13 @@ sealed class StreamSmashWindow : Form
     }
 
     readonly SplitContainer desk = new SplitContainer { Dock = DockStyle.Fill, SplitterWidth = 6, FixedPanel = FixedPanel.Panel1 };
+    readonly NumericUpDown stopMinutes = new NumericUpDown { Minimum = 0, Maximum = 1440, AccessibleName = "録画・配信の自動停止までの分数" };
+    readonly Button cancelLimit = new Button { Text = "タイマー解除", AutoSize = true };
+    readonly Label capacity = new Label { AutoSize = true, Padding = new Padding(8), BackColor = Color.FromArgb(224, 245, 241), Margin = new Padding(3, 6, 3, 6) };
+    readonly Stopwatch elapsed = new Stopwatch();
+    TimeSpan duration;
+    DateTime nextCapacity;
+    bool checkingSpace;
     readonly Label session = new Label { AutoSize = true, Anchor = AnchorStyles.Right, Padding = new Padding(12, 6, 12, 6) };
     readonly Button focus = new Button { Text = "集中表示  F6", AutoSize = true, Anchor = AnchorStyles.Right };
     readonly Button[] navigation = new Button[4];
@@ -499,6 +510,7 @@ sealed class StreamSmashWindow : Form
             StudioColors.Tab(navigation[i], index == i);
         }
         desk.Panel1.ResumeLayout(true);
+        if (index == 1 && IsHandleCreated && DateTime.UtcNow >= nextCapacity) CheckCapacity();
     }
 
     void ToggleFocus()
@@ -513,11 +525,63 @@ sealed class StreamSmashWindow : Form
             (liveLink.Ready ? (liveLink.External ? "●  リンク配信中" : "●  PC内配信") : "リンク準備中") :
             recording ? "●  録画中" : previewing ? "プレビュー中" : exporting ? "書き出し中" : engine != null ? "検索中" : "待機中";
         if (liveLink != null && !stopping) text += liveLink.Light ? "  540p" : "  720p";
+        if (recording && !stopping && duration > TimeSpan.Zero) {
+            var left = duration - elapsed.Elapsed;
+            text += "  残り " + Math.Max(0, (int)left.TotalHours).ToString("00") + ":" +
+                Math.Max(0, left.Minutes).ToString("00") + ":" + Math.Max(0, left.Seconds).ToString("00");
+        } else if (!recording && stopMinutes.Value > 0 && !stopping) text += "  自動停止 " + stopMinutes.Value + "分";
         if (session.Text == text) return;
         session.Text = text;
         session.BackColor = recording && !stopping ? Color.FromArgb(170, 39, 68) : Color.FromArgb(38, 58, 81);
         session.ForeColor = Color.White;
         session.AccessibleName = text;
+    }
+
+    void CheckDuration()
+    {
+        if (!recording || stopping || duration == TimeSpan.Zero) return;
+        if (elapsed.Elapsed >= duration) {
+            StopRecording();
+            if (stopping) clipStatus.Text = "タイマーで停止しました。";
+        } else UpdateSession();
+    }
+
+    void CheckCapacity()
+    {
+        if (checkingSpace) return;
+        string path = folder.Text.Trim();
+        checkingSpace = true;
+        nextCapacity = DateTime.UtcNow.AddSeconds(30);
+        ThreadPool.QueueUserWorkItem(delegate {
+            long available = -1;
+            try {
+                // Avoid contacting a network share or waking removable drives.
+                if (path.Length >= 3 && path[1] == ':' && (path[2] == '\\' || path[2] == '/')) {
+                    var drive = new DriveInfo(path.Substring(0, 3));
+                    if (drive.DriveType == DriveType.Fixed) available = drive.AvailableFreeSpace;
+                }
+            } catch (IOException) {} catch (UnauthorizedAccessException) {} catch (ArgumentException) {}
+            try {
+                BeginInvoke((MethodInvoker)delegate {
+                    checkingSpace = false;
+                    if (IsDisposed || folder.Text.Trim() != path) return;
+                    double kbps = liveLink == null ? (double)bitrate.Value : (liveLink.Light ? 950 : 1800);
+                    // Audio and container overhead are approximate; never stop based on this estimate.
+                    long minutes = (long)(available * 8.0 / ((kbps + 160) * 1000 * 60 * 1.05));
+                    capacity.Text = available < 0 ? "この保存先の空き容量は取得できません" :
+                        string.Format("空き {0:F1} GiB    録画目安  約 {1}時間 {2}分", available / 1073741824.0, minutes / 60, minutes % 60);
+                    capacity.BackColor = available >= 0 && minutes < 15 ? Color.FromArgb(255, 230, 184) : Color.FromArgb(224, 245, 241);
+                });
+            } catch (InvalidOperationException) {}
+        });
+    }
+
+    void OpenRecordingFolder()
+    {
+        string path = folder.Text.Trim();
+        if (!Directory.Exists(path)) { clipStatus.Text = "録画先フォルダーはまだありません。初回録画時に作成されます。"; return; }
+        try { Process.Start(new ProcessStartInfo(Path.GetFullPath(path)) { UseShellExecute = true }); }
+        catch (System.ComponentModel.Win32Exception ex) { clipStatus.Text = ex.Message; }
     }
 
     void BuildDesk(Panel inputs, Panel soundInputs)
@@ -607,9 +671,22 @@ sealed class StreamSmashWindow : Form
         AddField(output, 6, "映像処理", backendChoice);
         AddWide(output, 7, Section("保存と配信"));
         AddField(output, 8, "録画先", folder);
-        AddWide(output, 9, Actions(chooseFolder));
-        AddField(output, 10, "RTMP URL（任意）", rtmp);
-        AddWide(output, 11, new Label { AutoSize = true, MaximumSize = new Size(345, 0),
+        var openFolder = new Button { AutoSize = true, Text = "録画先を開く", AccessibleDescription = "Ctrl+Shift+O" };
+        openFolder.Click += (sender, args) => OpenRecordingFolder();
+        AddWide(output, 9, Actions(chooseFolder, openFolder));
+        AddWide(output, 10, capacity);
+        capacity.Text = "保存先を確認中…";
+        folder.TextChanged += (sender, args) => nextCapacity = DateTime.UtcNow.AddMilliseconds(350);
+        bitrate.ValueChanged += (sender, args) => nextCapacity = DateTime.MinValue;
+        AddWide(output, 11, Section("録画・配信タイマー"));
+        AddField(output, 12, "自動停止（分）", stopMinutes);
+        AddWide(output, 13, Actions(cancelLimit, new Label { Text = "0 分でオフ。次の録画・配信のみ有効", AutoSize = true, Margin = new Padding(3, 9, 0, 3) }));
+        stopMinutes.ValueChanged += (sender, args) => { cancelLimit.Enabled = stopMinutes.Value > 0; UpdateSession(); };
+        cancelLimit.Enabled = false;
+        cancelLimit.Click += (sender, args) => { duration = TimeSpan.Zero; stopMinutes.Value = 0; UpdateSession(); };
+        AddWide(output, 14, Section("外部サービスへの配信"));
+        AddField(output, 15, "RTMP URL（任意）", rtmp);
+        AddWide(output, 16, new Label { AutoSize = true, MaximumSize = new Size(345, 0),
             Text = "リンク配信は専用の画質を使います。RTMP URL の入力は不要です。", Margin = new Padding(3, 10, 3, 0) });
 
         var clips = Sheet();
@@ -837,9 +914,10 @@ sealed class StreamSmashWindow : Form
         var image = new PictureBox { Image = code, Size = code.Size, AccessibleName = "視聴用QRコード",
             Location = new Point((424 - code.Width) / 2, 44) };
         var copy = new Button { AutoSize = true, Text = "視聴リンクをコピー" };
+        var copyImage = new Button { AutoSize = true, Text = "QR画像をコピー", Name = "copyQrImage" };
         var close = new Button { AutoSize = true, Text = "閉じる" };
         var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Top = code.Height + 103 };
-        actions.Controls.AddRange(new Control[] { copy, close });
+        actions.Controls.AddRange(new Control[] { copy, copyImage, close });
         dialog.Controls.AddRange(new Control[] {
             new Label { Text = "スマホのカメラで読み取って視聴", Width = 424, Height = 44, TextAlign = ContentAlignment.MiddleCenter },
             image, new Label { Text = "このQRコードを知っている人は視聴できます。\n配信を停止すると無効になります。",
@@ -848,6 +926,15 @@ sealed class StreamSmashWindow : Form
         StudioColors.Primary(copy);
         dialog.Shown += (sender, args) => actions.Left = (dialog.ClientSize.Width - actions.Width) / 2;
         copy.Click += (sender, args) => linkCopy.PerformClick();
+        copyImage.Click += (sender, args) => {
+            if (dialog != qrWindow || liveLink == null || !liveLink.Ready || stopping) return;
+            try {
+                CopyQrImage(code);
+                dialog.Text = "視聴QR画像をコピーしました";
+            } catch (System.Runtime.InteropServices.ExternalException) {
+                dialog.Text = "コピーできませんでした。もう一度お試しください";
+            }
+        };
         close.Click += (sender, args) => dialog.Close();
         dialog.CancelButton = close;
         dialog.FormClosed += (sender, args) => { image.Image = null; code.Dispose(); qrWindow = null; };
@@ -859,6 +946,7 @@ sealed class StreamSmashWindow : Form
     {
         bool idle = engine == null;
         timer.Enabled = !idle || mobile != null;
+        stopMinutes.Enabled = idle || (previewing && !stopping);
         foreach (var control in new Control[] { mode, videoPreset, resolution, fps, bitrate, encoderChoice, backendChoice, folder, rtmp, chooseFolder, previewButton, livePreview }) control.Enabled = idle;
         linkStart.Enabled = idle || (previewing && !stopping);
         UpdateLinkActions();
@@ -1019,6 +1107,11 @@ sealed class StreamSmashWindow : Form
         engine = child;
         liveLink = link;
         recording = record;
+        if (record) {
+            duration = TimeSpan.FromMinutes((double)stopMinutes.Value);
+            elapsed.Restart();
+            nextCapacity = DateTime.MinValue;
+        }
         if (record) currentRecording = null;
         exporting = shortExport || conversion;
         converting = conversion;
@@ -1153,6 +1246,12 @@ sealed class StreamSmashWindow : Form
         converting = false;
         audioLevel.Value = 0;
         previewing = false;
+        if (recording) {
+            elapsed.Reset();
+            duration = TimeSpan.Zero;
+            stopMinutes.Value = 0;
+            nextCapacity = DateTime.MinValue;
+        }
         recording = false;
         stopping = false;
         recordAfterPreview = false;

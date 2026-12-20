@@ -28,7 +28,14 @@ sealed class PairingQr
         byte[] bytes = Encoding.UTF8.GetBytes(value);
         var qr = new PairingQr(bytes.Length);
         qr.Patterns();
-        qr.Fill(qr.Encode(bytes));
+        byte[] data = qr.Encode(bytes);
+        int best = 0, lowest = int.MaxValue;
+        for (int mask = 0; mask < 8; mask++) {
+            qr.Fill(data, mask);
+            int score = qr.Penalty();
+            if (score < lowest) { lowest = score; best = mask; }
+        }
+        qr.Fill(data, best);
         return qr.Render();
     }
 
@@ -86,7 +93,15 @@ sealed class PairingQr
                 Set(x, y, on); Set(y, x, on);
             }
         }
-        const int format = 0x77c4; // Level L, mask 0, including BCH and the format XOR mask.
+    }
+
+    void FormatBits(int mask)
+    {
+        int data = 8 | mask; // Level L
+        int remainder = data;
+        for (int i = 0; i < 10; i++)
+            remainder = (remainder << 1) ^ ((remainder >> 9) * 0x537);
+        int format = ((data << 10) | remainder) ^ 0x5412;
         Func<int, bool> bit = i => ((format >> i) & 1) != 0;
         for (int i = 0; i < 6; i++) Set(8, i, bit(i));
         Set(8, 7, bit(6)); Set(8, 8, bit(7)); Set(7, 8, bit(8));
@@ -96,8 +111,48 @@ sealed class PairingQr
         Set(8, Size - 8, true);
     }
 
-    void Fill(byte[] data)
+    static bool Mask(int mask, int x, int y)
     {
+        switch (mask) {
+            case 0: return (x + y) % 2 == 0;
+            case 1: return y % 2 == 0;
+            case 2: return x % 3 == 0;
+            case 3: return (x + y) % 3 == 0;
+            case 4: return (x / 3 + y / 2) % 2 == 0;
+            case 5: return x * y % 2 + x * y % 3 == 0;
+            case 6: return (x * y % 2 + x * y % 3) % 2 == 0;
+            default: return ((x + y) % 2 + x * y % 3) % 2 == 0;
+        }
+    }
+
+    int Penalty()
+    {
+        int score = 0, count = 0;
+        for (int row = 0; row < Size; row++) {
+            for (int axis = 0; axis < 2; axis++) {
+                int run = 0, bits = 0;
+                bool previous = false;
+                for (int i = 0; i < Size; i++) {
+                    bool on = axis == 0 ? dark[i, row] : dark[row, i];
+                    run = on == previous ? run + 1 : 1;
+                    previous = on;
+                    if (run >= 5) score += run == 5 ? 3 : 1;
+                    bits = ((bits << 1) | (on ? 1 : 0)) & 0x7ff;
+                    // Avoid false finder patterns (00001011101 and 10111010000).
+                    if (i >= 10 && (bits == 0x05d || bits == 0x5d0)) score += 40;
+                    if (axis != 0) continue;
+                    if (on) count++;
+                    if (i > 0 && row > 0 && dark[i-1,row] == on &&
+                        dark[i,row-1] == on && dark[i-1,row-1] == on) score += 3;
+                }
+            }
+        }
+        return score + 10 * (Math.Abs(count * 20 - 10 * Size * Size) / (Size * Size));
+    }
+
+    void Fill(byte[] data, int mask)
+    {
+        FormatBits(mask);
         int index = 0;
         bool up = true;
         for (int right = Size - 1; right >= 1; right -= 2) {
@@ -107,7 +162,7 @@ sealed class PairingQr
                 for (int x = right; x >= right - 1; x--) {
                     if (reserved[x, y]) continue;
                     bool value = index < data.Length * 8 && ((data[index / 8] >> (7 - index % 8)) & 1) != 0;
-                    dark[x, y] = value ^ ((x + y) % 2 == 0);
+                    dark[x, y] = value ^ Mask(mask, x, y);
                     index++;
                 }
             }
